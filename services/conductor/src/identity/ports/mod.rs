@@ -1,0 +1,247 @@
+//! What identity needs from outside: where people, sign-ins and acts are kept; `egress`,
+//! which reaches each OIDC provider; the OIDC relying party, which builds the authorization request
+//! and verifies ID tokens; tenancy, which knows each project's providers and project admins; the
+//! record, which keeps every refused sign-in and redemption; the modules each act's effect is
+//! performed by; in `tokens`, what the token exchange and every end user's route need; and, in
+//! `clients`, where a governance client's codes and tokens are kept.
+
+use std::future::Future;
+
+use crate::database::{StoreError, Work};
+use crate::ids::{ActId, GovernanceTokenId, InvitationId, PersonId, ProjectId, VersionId};
+
+use super::domain::{Act, ActState, Cookie, Purpose};
+
+mod clients;
+mod effects;
+mod oidc;
+mod tokens;
+
+pub use clients::{
+    AskedAct, Binding, Counting, GovernanceStore, KeptToken, NewCode, NewToken, Spend, Spent,
+};
+pub use effects::{EffectRefusal, Effects};
+pub use oidc::{
+    Authorization, Discovered, EgressError, Exchange, Expected, Providers, RelyingParty, Request,
+    Unverified, Verified,
+};
+pub use tokens::{
+    AppFound, Apps, EndUserRow, EndUserStore, IdTokens, PersonTokens, Signer, Stamp, Unsigned,
+};
+
+/// A sign-in about to start: the provider, what the authorization request made, its purpose, and
+/// the governance client it ends at.
+pub struct NewSignIn<'a> {
+    pub issuer: &'a str,
+    pub state: &'a str,
+    pub nonce: &'a str,
+    pub verifier: &'a str,
+    pub purpose: &'a Purpose,
+    pub client: &'a Binding,
+}
+
+/// A sign-in whose callback came back to the browser that started it, now used: its row, and what
+/// it was started with.
+pub struct SignIn {
+    pub id: String,
+    pub issuer: String,
+    pub nonce: String,
+    pub verifier: String,
+    pub purpose: Purpose,
+    pub client: Binding,
+}
+
+/// Someone a project knows, by the issuer that vouched for them and their subject there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Person {
+    pub id: PersonId,
+    pub issuer: String,
+    pub subject: String,
+}
+
+/// What a provider's token response holds that a sign-in reads: its ID token, and never its
+/// access or refresh token.
+// It never derives `Debug`, so its token cannot be printed.
+pub struct Tokens {
+    pub id_token: String,
+}
+
+/// A version's changes a project admin approved: the version, the person who approved them, and
+/// when, in RFC 3339 in UTC.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApprovalMade {
+    pub version: VersionId,
+    pub by: PersonId,
+    pub at: String,
+}
+
+/// An act just asked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewAct {
+    pub id: ActId,
+    pub act: Act,
+    pub ticket: Option<String>,
+}
+
+/// An act, held by the claim alone until it is reauthenticated or performed, so two requests about
+/// it never interleave; dropping it changes nothing.
+pub trait ActClaim: Send {
+    /// Keeps `auth_time`, when the person authenticated in the sign-in made for the act.
+    fn reauthenticated(self, auth_time: i64)
+    -> impl Future<Output = Result<(), StoreError>> + Send;
+
+    /// Marks the act performed.
+    fn perform(self) -> impl Future<Output = Result<(), StoreError>> + Send;
+
+    /// Spends the code of a sign-in made for this act, unexpired and unspent, for the client and
+    /// with the verifier `spend` names; whether there was one.
+    fn spend_code(
+        &mut self,
+        spend: &Spend<'_>,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+}
+
+pub trait IdentityStore: Sync {
+    type Claim: ActClaim;
+
+    /// Keeps a sign-in of `project` for `seconds`, and the random value of its cookie, made here.
+    fn start_sign_in(
+        &self,
+        project: &ProjectId,
+        sign_in: NewSignIn<'_>,
+        seconds: u32,
+    ) -> impl Future<Output = Result<String, StoreError>> + Send;
+
+    /// The sign-in `cookie` holds, when its `state` is `state`, it has not expired and it was not
+    /// used; it is used from now on.
+    fn use_sign_in(
+        &self,
+        cookie: &Cookie,
+        state: &str,
+    ) -> impl Future<Output = Result<Option<SignIn>, StoreError>> + Send;
+
+    /// A work of `project`, for writes that commit with their record entry.
+    fn begin(&self, project: &ProjectId) -> impl Future<Output = Result<Work, StoreError>> + Send;
+
+    /// The person `issuer` vouched for as `subject` in `project`, made the first time as part of
+    /// `work`.
+    fn person(
+        &self,
+        work: &mut Work,
+        project: &ProjectId,
+        person: (&str, &str),
+    ) -> impl Future<Output = Result<Person, StoreError>> + Send;
+
+    /// Keeps `act`, which `person` asks for with the governance token `token`, with a ticket when
+    /// its kind has one.
+    fn create_act(
+        &self,
+        project: &ProjectId,
+        asker: (&GovernanceTokenId, &PersonId),
+        act: &Act,
+    ) -> impl Future<Output = Result<NewAct, StoreError>> + Send;
+
+    /// Every approval of a version's changes performed in `project`, oldest first.
+    fn approvals(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<Vec<ApprovalMade>, StoreError>> + Send;
+
+    /// The act `act` a governance token of `person` asked, held until the claim ends; `None` for
+    /// anyone else's.
+    fn act(
+        &self,
+        project: &ProjectId,
+        person: &PersonId,
+        act: &ActId,
+    ) -> impl Future<Output = Result<Option<(ActState, Self::Claim)>, StoreError>> + Send;
+}
+
+/// Why a project's provider is not one to sign in through.
+#[derive(Debug, thiserror::Error)]
+pub enum ClientRefusal {
+    #[error("the project does not trust `{0}`")]
+    Untrusted(String),
+    #[error("no one signs in through `{0}`: its client secret is not stored")]
+    NotStored(String),
+    #[error(transparent)]
+    Store(#[from] StoreError),
+}
+
+/// Tenancy: each project's providers, its invitations, whether the builder's team governs it, and
+/// its project admins.
+pub trait Tenants: Sync {
+    /// The issuers a project admin of `project` signs in through: the team issuer alone for a team
+    /// project.
+    fn issuers(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<Vec<String>, StoreError>> + Send;
+
+    /// The platform's client id at `project`'s provider `issuer`, or the engine's at the team
+    /// issuer, the only one a team project's admins sign in through.
+    fn client(
+        &self,
+        project: &ProjectId,
+        issuer: &str,
+    ) -> impl Future<Output = Result<String, ClientRefusal>> + Send;
+
+    fn open_invitation(
+        &self,
+        project: &ProjectId,
+        token: &str,
+    ) -> impl Future<Output = Result<Option<InvitationId>, StoreError>> + Send;
+
+    /// Names, as part of `work`, the person project admin with `invitation` of its project; `false`
+    /// once someone redeemed it.
+    fn redeem(
+        &self,
+        work: &mut Work,
+        invitation: (&ProjectId, &InvitationId),
+        person: (&str, &str),
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+
+    fn is_admin(
+        &self,
+        project: &ProjectId,
+        person: (&str, &str),
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+
+    /// Whether the builder's team governs `project`, so its admins come from the team issuer's role
+    /// claim.
+    fn team(&self, project: &ProjectId) -> impl Future<Output = Result<bool, StoreError>> + Send;
+
+    /// Keeps, as part of `work`, whether the team issuer's role claim named the team project for
+    /// the person, who exists when it did.
+    fn keep_claim(
+        &self,
+        work: &mut Work,
+        person: (&str, &str),
+        names: bool,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send;
+}
+
+/// The record, which keeps every refused sign-in by issuer and subject.
+pub trait Refusals: Sync {
+    /// How many refused sign-ins of the person were recorded in the last `seconds`.
+    fn recorded(
+        &self,
+        project: &ProjectId,
+        person: (&str, &str),
+        seconds: u32,
+    ) -> impl Future<Output = Result<u32, StoreError>> + Send;
+
+    fn record(
+        &self,
+        project: &ProjectId,
+        person: (&str, &str),
+    ) -> impl Future<Output = Result<(), StoreError>> + Send;
+
+    /// Records, as part of `work`, that `person` redeemed an invitation and became a project admin.
+    fn redeemed(
+        &self,
+        work: &mut Work,
+        project: &ProjectId,
+        person: &PersonId,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send;
+}

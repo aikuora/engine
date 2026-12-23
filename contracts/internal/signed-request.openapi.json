@@ -1,0 +1,454 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Signed request",
+    "description": "The request conductor signs for each call that opens a credential: a run's call, naming its step and its sequence within the run, signed when the run asks for the call and carried by sandbox to egress and by egress to the record and to vault; a session's model call; and a sign-in's code exchange. It is a compact JWS signed with EdDSA under a key egress and vault know by its RFC 7638 thumbprint, typed `request+jwt`, valid 120 seconds from conductor's clock, and checked with 30 seconds of leeway for the checking unit's clock. Also egress's endpoint that receives a run's call with its request.",
+    "license": {
+      "name": "Apache-2.0",
+      "identifier": "Apache-2.0"
+    },
+    "version": "0.4.0"
+  },
+  "paths": {
+    "/v1/calls": {
+      "post": {
+        "summary": "Records a run's call, builds it only from the call as conductor recorded it, sends and answers\nit; nothing is sent unless its request is one conductor signed for it, conductor recorded it,\nand its body holds exactly the facts conductor recorded.",
+        "operationId": "sendCall",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Call"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The external system's answer, with the credential struck from it. The call left as conductor recorded it: its method, its path and its facts as its body, with egress's own `Authorization`, `Host`, `Content-Length` and `Idempotency-Key`, the step's id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Answer"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Nothing was recorded or sent: the request is not one conductor signed for a connector call, with a key egress knows, within its time.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Nothing was sent. The body is not facts each written one way, and nothing was recorded: not a JSON object, a key given twice, a number not in its shortest form or an integer beyond 2^53 - 1 in magnitude. Or the body is not exactly the facts conductor recorded for the call, read in canonical form: another fact or value, or a field beside them, a header's name among them.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Over 146 KiB; nothing was recorded or sent.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The run gets no answer. Nothing was sent, as conductor did not record the call, since its run, its tool's uses, its Grant, its credential or its step refused it, or could not be asked, or its connector has no credential; or whether it was sent is uncertain, as the external system could not be reached or did not answer in time, and the call is recorded as uncertain, so it is never sent again; or it was sent and answered, and conductor did not take the answer as its outcome.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Answer": {
+        "type": "object",
+        "description": "The external system's answer, as `egress` gives it.",
+        "required": [
+          "status",
+          "body"
+        ],
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "status": {
+            "type": "integer",
+            "format": "int32",
+            "maximum": 599,
+            "minimum": 100
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "body": "{\"id\":1,\"text\":\"hello\"}",
+            "status": 201
+          }
+        ]
+      },
+      "Call": {
+        "type": "object",
+        "description": "A run's call: the request `conductor` signed for it and the body its tool gave.",
+        "required": [
+          "request",
+          "body"
+        ],
+        "properties": {
+          "body": {
+            "type": "string",
+            "description": "At most 65,536 bytes of UTF-8.",
+            "maxLength": 65536
+          },
+          "request": {
+            "type": "string",
+            "description": "A request conductor signed: a compact JWS (RFC 7515) of a `RequestHeader` and `RequestClaims`, signed with EdDSA (RFC 8037).",
+            "maxLength": 17408,
+            "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$"
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "body": "{\"text\":\"hello\"}",
+            "request": "eyJhbGciOiJFZERTQSIsInR5cCI6InJlcXVlc3Qrand0Iiwia2lkIjoicTNaa0ZrY3dEcWZLMXlKMnU4YVhwNXJEQ1ZTMG9KMGNYclV1VGZOTjN3TSJ9.eyJqdGkiOiI4YzJlNWY0YS0xYjNkLTRlNmYtOWEwYi0yYzNkNGU1ZjZhN2IiLCJpYXQiOjE3OTgxNTY4MDAsImV4cCI6MTc5ODE1NjkyMCwicHJvamVjdF9pZCI6IjBiMGU3ZjRlLTdjNTUtNGM0ZS05ZDU1LTZiMWQyZjBjOWEwMSIsInB1cnBvc2UiOiJjb25uZWN0b3IiLCJydW5faWQiOiI1ZjNjMmExMC05YjFlLTRkM2EtOGY2MS0yYzdlOWQ0YjhhMjIiLCJzdGVwX2lkIjoiM2E3YzllMjEtNGI1ZC00ZjZlLThhMWItMmMzZDRlNWY2YTdiIiwic2VxdWVuY2UiOjEsImNvbm5lY3RvciI6Im5vdGVzIiwiZW5kcG9pbnQiOiJjcmVhdGUiLCJtZXRob2QiOiJQT1NUIiwicGF0aCI6Ii9ub3RlcyJ9.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+          }
+        ]
+      },
+      "Error": {
+        "type": "object",
+        "description": "The error body of every internal contract.",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "error": "not recorded"
+          }
+        ]
+      },
+      "ModelProvider": {
+        "type": "object",
+        "description": "A model provider a project declares: its name, unique in the project, and the API it speaks.",
+        "required": [
+          "name",
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/ProviderKind"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "kind": "anthropic",
+            "name": "anthropic"
+          }
+        ]
+      },
+      "ProviderKind": {
+        "type": "string",
+        "description": "The API a declared model provider speaks: `anthropic`, the Messages API, or `openai`, the\nResponses API. A model key is sealed for one kind, so it never opens for another under the\nsame name.",
+        "enum": [
+          "anthropic",
+          "openai"
+        ],
+        "examples": [
+          "anthropic"
+        ]
+      },
+      "RequestClaims": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "jti",
+              "iat",
+              "exp",
+              "project_id",
+              "purpose",
+              "run_id",
+              "step_id",
+              "sequence",
+              "connector",
+              "endpoint",
+              "method",
+              "path"
+            ],
+            "properties": {
+              "connector": {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1
+              },
+              "endpoint": {
+                "type": "string",
+                "description": "The endpoint's name within its connector, by which the tool calls it.",
+                "maxLength": 64,
+                "minLength": 1
+              },
+              "exp": {
+                "type": "integer",
+                "description": "When it expires, 120 seconds after it was issued; a checking unit allows 30 seconds for its own clock."
+              },
+              "iat": {
+                "type": "integer",
+                "description": "When conductor issued it, in seconds since the Unix epoch."
+              },
+              "jti": {
+                "type": "string",
+                "format": "uuid",
+                "description": "The request's own id, used once."
+              },
+              "method": {
+                "type": "string",
+                "enum": [
+                  "GET",
+                  "POST",
+                  "PUT",
+                  "PATCH",
+                  "DELETE"
+                ]
+              },
+              "path": {
+                "type": "string",
+                "maxLength": 1024,
+                "minLength": 1
+              },
+              "project_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "purpose": {
+                "type": "string",
+                "enum": [
+                  "connector"
+                ]
+              },
+              "run_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "sequence": {
+                "type": "integer",
+                "format": "int32",
+                "description": "The call's place among the run's calls, from 1.",
+                "minimum": 1
+              },
+              "step_id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "jti",
+              "iat",
+              "exp",
+              "project_id",
+              "purpose",
+              "session_id",
+              "session_step",
+              "provider",
+              "model"
+            ],
+            "properties": {
+              "exp": {
+                "type": "integer",
+                "description": "When it expires, 120 seconds after it was issued; a checking unit allows 30 seconds for its own clock."
+              },
+              "iat": {
+                "type": "integer",
+                "description": "When conductor issued it, in seconds since the Unix epoch."
+              },
+              "jti": {
+                "type": "string",
+                "format": "uuid",
+                "description": "The request's own id, used once."
+              },
+              "model": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+              },
+              "project_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "provider": {
+                "$ref": "#/components/schemas/ModelProvider"
+              },
+              "purpose": {
+                "type": "string",
+                "enum": [
+                  "model"
+                ]
+              },
+              "session_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "session_step": {
+                "type": "string",
+                "description": "The session step of a model call: `t<turn>/a<answer>/<attempt>`.",
+                "pattern": "^t[0-9]{1,9}/a[0-9]{1,9}/[0-9]{1,9}$"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "jti",
+              "iat",
+              "exp",
+              "project_id",
+              "purpose",
+              "issuer"
+            ],
+            "properties": {
+              "exp": {
+                "type": "integer",
+                "description": "When it expires, 120 seconds after it was issued; a checking unit allows 30 seconds for its own clock."
+              },
+              "iat": {
+                "type": "integer",
+                "description": "When conductor issued it, in seconds since the Unix epoch."
+              },
+              "issuer": {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              "jti": {
+                "type": "string",
+                "format": "uuid",
+                "description": "The request's own id, used once."
+              },
+              "project_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "purpose": {
+                "type": "string",
+                "enum": [
+                  "oidc-client"
+                ]
+              }
+            },
+            "additionalProperties": false
+          }
+        ],
+        "description": "A signed request's claims: its own id, when conductor issued it and when it expires, the project, and what it is for, a connector call, a model call or an OIDC code exchange, with what that purpose names.",
+        "examples": [
+          {
+            "connector": "notes",
+            "endpoint": "create",
+            "exp": 1798156920,
+            "iat": 1798156800,
+            "jti": "8c2e5f4a-1b3d-4e6f-9a0b-2c3d4e5f6a7b",
+            "method": "POST",
+            "path": "/notes",
+            "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
+            "purpose": "connector",
+            "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
+            "sequence": 1,
+            "step_id": "3a7c9e21-4b5d-4f6e-8a1b-2c3d4e5f6a7b"
+          },
+          {
+            "exp": 1798156920,
+            "iat": 1798156800,
+            "jti": "8c2e5f4a-1b3d-4e6f-9a0b-2c3d4e5f6a7b",
+            "model": "claude-sonnet-4-5",
+            "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
+            "provider": {
+              "kind": "anthropic",
+              "name": "anthropic"
+            },
+            "purpose": "model",
+            "session_id": "2c9d4e1f-7a3b-4c5d-8e6f-1a2b3c4d5e6f",
+            "session_step": "t1/a1/1"
+          },
+          {
+            "exp": 1798156920,
+            "iat": 1798156800,
+            "issuer": "https://accounts.acme.example",
+            "jti": "8c2e5f4a-1b3d-4e6f-9a0b-2c3d4e5f6a7b",
+            "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
+            "purpose": "oidc-client"
+          }
+        ]
+      },
+      "RequestHeader": {
+        "type": "object",
+        "description": "A signed request's header: the algorithm, its type, and the key that signed it.",
+        "required": [
+          "alg",
+          "typ",
+          "kid"
+        ],
+        "properties": {
+          "alg": {
+            "type": "string",
+            "enum": [
+              "EdDSA"
+            ]
+          },
+          "kid": {
+            "type": "string",
+            "description": "The RFC 7638 thumbprint of the signing key's public half, in unpadded base64url.",
+            "pattern": "^[A-Za-z0-9_-]{43}$"
+          },
+          "typ": {
+            "type": "string",
+            "enum": [
+              "request+jwt"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "alg": "EdDSA",
+            "kid": "q3ZkFkcwDqfK1yJ2u8aXp5rDCVS0oJ0cXrUuTfNN3wM",
+            "typ": "request+jwt"
+          }
+        ]
+      }
+    }
+  }
+}

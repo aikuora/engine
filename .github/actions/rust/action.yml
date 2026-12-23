@@ -1,0 +1,9 @@
+# proto installs rustup when it is missing, as on act's image, but cannot add its folder to the PATH
+# of the steps that follow; this does.
+name: rust
+description: Puts cargo and rustup on the PATH of the following steps.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"

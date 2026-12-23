@@ -1,0 +1,15 @@
+# The repository's devtools at the root, and the Node packages of its units; sandbox's compiler is
+# a workspace of its own (`services/sandbox/compiler`), so its image needs no other manifest.
+packages:
+  - "services/conductor/tests/e2e"
+# Packages whose install scripts may run: puppeteer downloads the browser mermaid-cli renders with.
+# esbuild's, which only checks the binary its platform package already holds, does not run: orval,
+# which reads its configuration with esbuild, needs nothing more.
+allowBuilds:
+  puppeteer: true
+  esbuild: false
+overrides:
+  # Fixed versions of the componentize toolchain's own dependencies, which carry advisories at the
+  # versions jco 1.43.0 and ComponentizeJS 0.25.0 ask for.
+  tar: 8.1.7
+  minimatch: 11.0.12

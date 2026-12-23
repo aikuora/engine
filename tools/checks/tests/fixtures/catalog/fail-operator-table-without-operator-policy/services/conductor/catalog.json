@@ -1,0 +1,18 @@
+{
+  "migration_role": "aikuora_migrator",
+  "application_role": "aikuora_conductor",
+  "retention_role": "aikuora_retention",
+  "restricted_tables": {
+    "operator_credential": "aikuora_vault",
+    "seal": "aikuora_conductor"
+  },
+  "retention_period": "1 year",
+  "entry_time_column": "recorded_at",
+  "erasure_function": "erase_record_content",
+  "project_setting": "aikuora.project_id",
+  "org_setting": "aikuora.org_id",
+  "work_functions": [],
+  "operator_tables": {
+    "event": "aikuora.operator_id"
+  }
+}

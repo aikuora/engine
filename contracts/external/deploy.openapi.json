@@ -1,0 +1,523 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Deploy API",
+    "description": "What a builder asks of the platform, with a deploy credential of the project: upload a version's bundle, kept with the person its credential names, and read how its build went, what waits for a project admin, which model providers it declares still need a key, who deployed it, and how many more project admins' approvals the project's review setting needs for its changes.",
+    "license": {
+      "name": "Apache-2.0",
+      "identifier": "Apache-2.0"
+    },
+    "version": "0.5.0"
+  },
+  "paths": {
+    "/v1/projects/{project}/versions": {
+      "post": {
+        "summary": "Adds a version from its bundle; it starts building.",
+        "operationId": "uploadVersion",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewVersion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Added; it builds.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionAccepted"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid deploy credential for this project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The bundle is larger than 8 MiB.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "deploy": []
+          }
+        ]
+      }
+    },
+    "/v1/projects/{project}/versions/{version}": {
+      "get": {
+        "summary": "A version, how its build went, and what waits for a project admin.",
+        "operationId": "readVersion",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Version"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid deploy credential for this project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "deploy": []
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Change": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "A connector that is new, or whose host or credential kind changed.",
+            "required": [
+              "name",
+              "host",
+              "credential",
+              "kind"
+            ],
+            "properties": {
+              "credential": {
+                "type": "string"
+              },
+              "host": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "connector"
+                ]
+              },
+              "name": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "An endpoint that is new, or whose method, path, effect or facts changed; each fact with\nwhere it travels (`path`, `query` or `body`).",
+            "required": [
+              "connector",
+              "name",
+              "method",
+              "path",
+              "effect",
+              "facts",
+              "kind"
+            ],
+            "properties": {
+              "connector": {
+                "type": "string"
+              },
+              "effect": {
+                "type": "string"
+              },
+              "facts": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "propertyNames": {
+                  "type": "string"
+                }
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "endpoint"
+                ]
+              },
+              "method": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A tool that is new, or uses an endpoint it did not use before.",
+            "required": [
+              "name",
+              "uses",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "tool"
+                ]
+              },
+              "name": {
+                "type": "string"
+              },
+              "uses": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        ],
+        "description": "One change that waits for a project admin: a connector, an endpoint or a tool, as the version\ndeclares it.",
+        "examples": [
+          {
+            "credential": "bearer",
+            "host": "api.notes.example",
+            "kind": "connector",
+            "name": "notes"
+          },
+          {
+            "connector": "notes",
+            "effect": "write",
+            "facts": {
+              "text": "body"
+            },
+            "kind": "endpoint",
+            "method": "POST",
+            "name": "create",
+            "path": "/notes"
+          },
+          {
+            "kind": "tool",
+            "name": "add_note",
+            "uses": [
+              "notes.create"
+            ]
+          }
+        ]
+      },
+      "Error": {
+        "type": "object",
+        "description": "What went wrong, in the platform API's own words.",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "description": "The refusal's case, where a client draws the cases of one status apart; most refusals name none.",
+            "enum": [
+              "app_listed",
+              "platform_client"
+            ]
+          }
+        },
+        "examples": [
+          {
+            "error": "the approval was already answered"
+          }
+        ]
+      },
+      "ModelProvider": {
+        "type": "object",
+        "description": "A model provider the version declares. It waits for no approval; a project admin enters its\nkey as an act, and a key entered under its name for another kind counts as `needed`.",
+        "required": [
+          "name",
+          "kind",
+          "key"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "enum": [
+              "entered",
+              "needed"
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ProviderKind"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "examples": [
+          {
+            "key": "needed",
+            "kind": "anthropic",
+            "name": "anthropic"
+          }
+        ]
+      },
+      "NewVersion": {
+        "type": "object",
+        "description": "A version's bundle: one ES module with every dependency inlined, as the SDK's build writes it.",
+        "required": [
+          "bundle"
+        ],
+        "properties": {
+          "bundle": {
+            "type": "string",
+            "maxLength": 8388608,
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "bundle": "export function manifest() { return \"{}\"; }"
+          }
+        ]
+      },
+      "ProviderKind": {
+        "type": "string",
+        "description": "The API a declared model provider speaks: `anthropic`, the Messages API, or `openai`, the\nResponses API. A model key is sealed for one kind, so it never opens for another under the\nsame name.",
+        "enum": [
+          "anthropic",
+          "openai"
+        ],
+        "examples": [
+          "anthropic"
+        ]
+      },
+      "Version": {
+        "type": "object",
+        "description": "A version: whether it builds, runs or was refused and why, the changes it makes that wait for a\nproject admin, how many project admins the project has, its invited first one included, each\nmodel provider it declares, with whether its key is entered for that name and kind, who deployed\nit, and what its review still needs.",
+        "required": [
+          "version",
+          "state",
+          "changes",
+          "project_admins",
+          "model_providers",
+          "deployed_by",
+          "review"
+        ],
+        "properties": {
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Change"
+            }
+          },
+          "deployed_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The person the deploy credential it was uploaded with names, by the engine's opaque id;\n`null` for a deploy that named no one, as one from CI."
+          },
+          "model_providers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModelProvider"
+            }
+          },
+          "project_admins": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "refusal": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "review": {
+            "$ref": "#/components/schemas/VersionReview"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "building",
+              "active",
+              "refused"
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          }
+        },
+        "examples": [
+          {
+            "changes": [
+              {
+                "kind": "tool",
+                "name": "add_note",
+                "uses": [
+                  "notes.create"
+                ]
+              }
+            ],
+            "deployed_by": "5d0c7a52-8e1f-4b3a-9c6d-2e7f1a0b3c94",
+            "model_providers": [
+              {
+                "key": "needed",
+                "kind": "anthropic",
+                "name": "anthropic"
+              }
+            ],
+            "project_admins": 2,
+            "review": {
+              "approvals": 0,
+              "needed": 1,
+              "required": true
+            },
+            "state": "active",
+            "version": 1
+          },
+          {
+            "changes": [],
+            "deployed_by": null,
+            "model_providers": [],
+            "project_admins": 1,
+            "refusal": "the manifest answered differently on a second read",
+            "review": {
+              "approvals": 0,
+              "needed": 0,
+              "required": false
+            },
+            "state": "refused",
+            "version": 2
+          }
+        ]
+      },
+      "VersionAccepted": {
+        "type": "object",
+        "description": "The version just added, which starts building.",
+        "required": [
+          "version"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          }
+        },
+        "examples": [
+          {
+            "version": 1
+          }
+        ]
+      },
+      "VersionReview": {
+        "type": "object",
+        "description": "What approving the version's changes takes under the project's review setting: whether the\nsetting requires a review, how many project admins' approvals its changes hold that did not yet\npass them, and how many more they need, none once they no longer wait. While it is required, a\nproject admin other than the person who deployed the version passes them, and two different\nones those of a deploy that named no one.",
+        "required": [
+          "required",
+          "approvals",
+          "needed"
+        ],
+        "properties": {
+          "approvals": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "needed": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "required": {
+            "type": "boolean"
+          }
+        },
+        "examples": [
+          {
+            "approvals": 1,
+            "needed": 1,
+            "required": true
+          }
+        ]
+      }
+    },
+    "securitySchemes": {
+      "deploy": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  }
+}

@@ -1,0 +1,22 @@
+# The end-to-end tests' external system over the platform's compose.yaml: the notes API, which
+# egress reaches as the `notes` connector. Its one key comes from `deploy/local/run.sh`, which makes
+# one per Compose project; a project admin enters it through a governance client, and vault's
+# configuration never holds it. Compose reads every path from the first file's folder, the
+# repository's root.
+
+services:
+  notes:
+    image: node:26.15.0-trixie-slim
+    command: ["node", "/app/server.ts"]
+    user: node
+    environment:
+      NOTES_API_KEY: ${AIKUORA_NOTES_ENTERED_KEY:-}
+    volumes:
+      - ./services/conductor/tests/e2e/notes-api:/app:ro
+    ports:
+      - "127.0.0.1::8080"
+
+  egress:
+    environment:
+      AIKUORA_EGRESS_CONNECTORS: '{"notes": "http://notes:8080"}'
+    depends_on: [notes]

@@ -1,0 +1,18 @@
+[package]
+name = "config"
+version = "0.0.0"
+description = "Reads a unit's settings from the environment into typed values, refusing missing or invalid ones."
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The URL parser and the loopback rule another unit's client is built with, so an address is
+# refused at start exactly when the client would refuse it.
+link.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

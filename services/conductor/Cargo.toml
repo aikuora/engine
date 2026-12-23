@@ -1,0 +1,49 @@
+[package]
+name = "conductor"
+version = "0.0.0"
+description = "The decider: governs tool calls, hands out runs and records every call before it leaves."
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+# Reads the key id of an ID token's header, to ask egress for a key set that holds it.
+base64.workspace = true
+config.workspace = true
+# The `Stream` an agent session's event stream is written from, in that route's adapter alone.
+futures-util.workspace = true
+garde.workspace = true
+# Each project's own key at the work API, the HMAC-SHA256 of its id under sandbox's key, and the
+# SHA-256 the other callers' keys are known by.
+hmac.workspace = true
+jsonwebtoken.workspace = true
+# The named adapters of `vault` and `egress`, each reached only at the base URL the operator
+# configures over TLS 1.3, trusting only the installation's authority; and the internal
+# listener's TLS.
+link = { workspace = true, features = ["tls", "serve"] }
+openidconnect.workspace = true
+schemars.workspace = true
+serde.workspace = true
+sha2.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
+sqlx = { workspace = true, features = ["macros"] }
+thiserror.workspace = true
+protocol = { workspace = true, features = ["signing"] }
+tokio = { workspace = true, features = ["net", "sync", "time"] }
+utoipa.workspace = true
+utoipa-axum.workspace = true
+
+[dev-dependencies]
+# The tests' OIDC provider makes its RSA key at each run, so no private key is committed; it is
+# the version `openidconnect` signs and verifies with.
+rsa = { version = "0.9.10", features = ["getrandom"] }
+protocol = { workspace = true, features = ["testing"] }
+schema = { path = "../../tools/schema" }
+testcontainers.workspace = true
+# Sends a request to conductor's router with the headers a browser sends, cookies among them.
+tower = { version = "0.5.3", default-features = false, features = ["util"] }
+
+[lints]
+workspace = true

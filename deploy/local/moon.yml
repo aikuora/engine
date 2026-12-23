@@ -1,0 +1,44 @@
+$schema: 'https://moonrepo.dev/schemas/project.json'
+
+language: 'bash'
+layer: 'automation'
+project:
+  title: 'local'
+  description: 'The governed chain on this machine, in Docker, isolated per worktree.'
+
+tasks:
+  # Builds and starts the platform, which serves no page, with the notes API, Dex, the test issuer
+  # and the test model provider, and prints how to sign in.
+  up:
+    command: 'sh run.sh up'
+    options:
+      cache: false
+      runInCI: false
+      outputStyle: 'stream'
+
+  # The host ports of the platform listener, Dex, the notes API, PostgreSQL, the test model
+  # provider's control port and the test issuer's two ports.
+  ports:
+    command: 'sh run.sh ports'
+    options:
+      cache: false
+      runInCI: false
+      outputStyle: 'stream'
+
+  # Stops and removes everything this worktree started, volumes included.
+  down:
+    command: 'sh run.sh down'
+    options:
+      cache: false
+      runInCI: false
+
+  # `run.sh prune` removes only images this repository's Compose files built, and `up` and `ports`
+  # print their labels and ports, with Docker faked.
+  test:
+    command: 'sh run.test.sh'
+    inputs:
+      - 'run.sh'
+      - 'run.test.sh'
+      - 'compose.yaml'
+      - '/compose.yaml'
+      - '/services/conductor/tests/e2e/compose.yaml'

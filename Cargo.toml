@@ -1,0 +1,96 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "services/*", "tools/*"]
+# The fixtures are minimal repositories the checks' tests copy and judge, not members.
+exclude = ["tools/checks/tests/fixtures"]
+
+[workspace.package]
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+anyhow = "1.0.105"
+axum = "0.8.9"
+# Sealed bytes in JSON and the bytes OpenBao's Transit API takes and gives, as unpadded base64url
+# and base64.
+base64 = "0.23.1"
+# Streams of bytes and events, as rig's transport and its streamed answers take and give them;
+# without its default features, only the stream combinators.
+futures-util = { version = "0.3.34", default-features = false }
+# HPKE seals and opens credentials, pinned exactly since its suite is part of the published sealed
+# format: only X25519, HKDF-SHA256 and AES-128-GCM, with the operating system's random source.
+hpke = { version = "=0.15.3", default-features = false, features = ["alloc", "getrandom", "x25519", "aes"] }
+# conductor's tokens of end users: providers' ID tokens at the token exchange, only RS256, and the
+# platform tokens it signs and checks, only EdDSA. Without its default features it reads no PEM,
+# and its one crypto backend is aws-lc-rs, the one the provider TLS uses.
+jsonwebtoken = { version = "12.0.0", default-features = false, features = ["aws_lc_rs"] }
+link = { path = "crates/link" }
+# Contract tests only; without its default features it fetches no schema over the network or
+# from files.
+jsonschema = { version = "0.65.0", default-features = false }
+garde = { version = "0.23.0", features = ["derive"] }
+# The tags of sandbox's kept compiled components, keyed per project, and each project's key.
+hmac = "0.13.0"
+# conductor's sign-in of project admins for a governance client: the authorization request, PKCE,
+# the nonce and the ID token's checks. Without its default features it holds no HTTP client, since egress sends its requests.
+openidconnect = { version = "4.1.0", default-features = false }
+# HTTP only through egress and `link`, without proxies or redirects; TLS only through `link`'s
+# `tls` feature.
+reqwest = { version = "0.13.5", default-features = false }
+# Model calls, inside egress only, pinned exactly; without its default features it holds no HTTP
+# client of its own and sends through egress's transport.
+rig-core = { version = "=0.47.2", default-features = false }
+# JSON Schemas of what is not an HTTP API, such as the project format, generated from the code.
+schemars = "1.2.3"
+# An installation's authority, its servers' certificates and conductor's request keys in
+# `tools/keys`, and the tests' throwaway authorities; only on aws-lc-rs, writing PEM.
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }
+# The SHA-256 of each part of a model call's fingerprint, the version rig already builds with, and
+# the names and tags of sandbox's kept compiled components.
+sha2 = "0.11.3"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+config = { path = "crates/config" }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "migrate", "tls-rustls-aws-lc-rs-native-roots"] }
+testcontainers = "0.28.0"
+thiserror = "2.0.21"
+protocol = { path = "crates/protocol" }
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros"] }
+# conductor's internal listener's, egress's and vault's TLS, served through `link`'s `serve` feature
+# alone, and only TLS 1.3 on aws-lc-rs, the provider every client of `link` uses.
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs"] }
+# The contracts' OpenAPI documents are generated from the code that serves them.
+utoipa = "6.0.0"
+utoipa-axum = "0.3.0"
+# Components only, compiled with Cranelift and run asynchronously; no WASI, profiling or debugging.
+wasmtime = { version = "48.0.12", default-features = false, features = ["anyhow", "async", "component-model", "cranelift", "gc", "gc-drc", "parallel-compilation", "runtime", "std"] }
+
+# Every member inherits these with `[lints] workspace = true`; none may loosen them.
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+pedantic = { level = "deny", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+too_many_lines = "deny"
+excessive_nesting = "deny"
+too_many_arguments = "deny"
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+disallowed_macros = "deny"
+disallowed_methods = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+dbg_macro = "deny"
+
+# Debug info takes most of `target/` on the Mac; line tables still give backtraces their file and
+# line. sccache never caches a crate built incrementally, so incremental builds are off.
+[profile.dev]
+debug = "line-tables-only"
+incremental = false
+
+# Dependencies build with no debug info at all: their frames in a backtrace lose file and line.
+[profile.dev.package."*"]
+debug = false

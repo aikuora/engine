@@ -1,0 +1,1455 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Operation API",
+    "description": "What an operator asks of the platform, with the credential `conductor install` made: projects with the OIDC providers they trust, each governed through its invitation or, on an engine with a team issuer, by the builder's team, whose role claim names its admins, each provider's client secret sealed for the project's key and stored once, the engine's own public key, which the team issuer checks the engine's client assertions with, the credentials that let a builder deploy a project for an hour, each naming the person who deploys with it, whom the operator states and the engine believes, or no one, a project's newest agent sessions with each one's trace: its turns' model steps and tool calls, never their content, and a project's usage over a period: its model tokens, executions and compute, per meter and kind and per person who asked.",
+    "license": {
+      "name": "Apache-2.0",
+      "identifier": "Apache-2.0"
+    },
+    "version": "0.7.0"
+  },
+  "paths": {
+    "/v1/engine/key": {
+      "get": {
+        "summary": "The engine's own public key, which the team issuer registers to check the engine's client\nassertions.",
+        "operationId": "readEngineKey",
+        "responses": {
+          "200": {
+            "description": "The engine's own public key, the same at every start until the operator replaces its file.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineKey"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid operator credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "operator": []
+          }
+        ]
+      }
+    },
+    "/v1/projects": {
+      "post": {
+        "summary": "Makes a project for the operator, with the invitation of its first project admin unless the\nbuilder's team governs it.",
+        "operationId": "createProject",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewProject"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Made.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Project"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The name or an identity provider is not valid, or the provider is at `http://localhost` and this platform does not allow local issuers.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid operator credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A team project, on an engine with no team issuer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "operator": []
+          }
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/sessions": {
+      "get": {
+        "summary": "Reads the project's newest sessions, newest first.",
+        "operationId": "listSessions",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "From 1 to 100; 20 by default.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The newest sessions, at most `limit`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Sessions"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`limit` is outside 1 to 100.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid operator credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project of this operator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "operator": []
+          }
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/sessions/{session_id}/trace": {
+      "get": {
+        "summary": "Reads a session's trace: each turn's model steps and tool calls, never their content.",
+        "operationId": "traceSession",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The trace.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionTrace"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid operator credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project of this operator, or no such session.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "operator": []
+          }
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/usage": {
+      "get": {
+        "summary": "Reads the project's usage in a period, per meter and kind and per person who asked.",
+        "operationId": "readUsage",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "The period's first moment, included, as RFC 3339 writes it, such as\n`2026-12-01T00:00:00Z`; a `+` of an offset is sent as `%2B`.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "The moment the period ends, excluded, after `from`.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The project's usage in the period.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectUsage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`from` or `to` is missing or not an RFC 3339 date and time, or `from` is not before `to`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid operator credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project of this operator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "operator": []
+          }
+        ]
+      }
+    },
+    "/v1/projects/{project}/deploy-credentials": {
+      "post": {
+        "summary": "Makes a credential that lets a builder deploy the project for an hour, for the person it names,\nrecorded with that person, or for no one.",
+        "operationId": "createDeployCredential",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/NewDeployCredential"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Made; it expires in an hour.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeployCredential"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not one such request, or the person's subject is not 1 to 255 printable characters.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid operator credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project of this operator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "A body that is not `application/json`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The person is of neither the team issuer, on a project the builder's team governs, nor an identity provider the project trusts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "operator": []
+          }
+        ]
+      }
+    },
+    "/v1/projects/{project}/providers/client-secret": {
+      "put": {
+        "summary": "Stores one provider's sealed client secret in the credential store, unopened, only while that provider has none stored and only with the ticket issued for it, accepted once.",
+        "operationId": "storeProviderSecret",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClientSecret"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Stored; it is never replaced."
+          },
+          "400": {
+            "description": "The issuer is not valid, or the sealed secret is not of the format.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid operator credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project of this operator, or it does not trust that provider.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "That provider's client secret is stored, or the ticket is not the one issued for it, or was already used.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The sealed secret is over 4 KiB.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The sealed secret does not open as that provider's of this project with the project's key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The credential store failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "operator": []
+          }
+        ]
+      }
+    },
+    "/v1/projects/{project}/providers/sealing": {
+      "post": {
+        "summary": "Answers the project's key and a fresh ticket to seal one provider's client secret, while that secret is not stored.",
+        "operationId": "sealProviderSecret",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SealingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The key and a ticket for that provider's secret.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Sealing"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The issuer is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid operator credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project of this operator, or it does not trust that provider.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "That provider's client secret is stored, and is never replaced.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The credential store failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "operator": []
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ClientSecret": {
+        "type": "object",
+        "description": "A provider's client secret, sealed for the project's key with the provider's ticket.",
+        "required": [
+          "issuer",
+          "sealed"
+        ],
+        "properties": {
+          "issuer": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1
+          },
+          "sealed": {
+            "$ref": "../external/sealed.schema.json"
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "issuer": "https://accounts.acme.example",
+            "sealed": {
+              "ciphertext": "36_qrdYi1t-s3hkVQmXJw8WBR5e28Ac4KcVDkkk-Mlzmug",
+              "enc": "ZIScMTQ3ByCSFmZU51a5DQMpelsVPXzP9nAVK3zW6ts",
+              "format": 1,
+              "key": "00000000-0000-4000-8000-000000000001",
+              "ticket": "9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b"
+            }
+          }
+        ]
+      },
+      "DeployCredential": {
+        "type": "object",
+        "description": "A credential that lets a builder deploy one project until it expires, shown only now.",
+        "required": [
+          "credential",
+          "expires_at"
+        ],
+        "properties": {
+          "credential": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "examples": [
+          {
+            "credential": "11111111-2222-4333-8444-555555555555",
+            "expires_at": "2026-12-12T23:00:00Z"
+          }
+        ]
+      },
+      "Deployer": {
+        "type": "object",
+        "description": "Whom a deploy credential deploys for: a person, by the issuer that vouches for them and their\nsubject there.",
+        "required": [
+          "issuer",
+          "subject"
+        ],
+        "properties": {
+          "issuer": {
+            "type": "string",
+            "description": "The team issuer, on a project the builder's team governs, or an identity provider the\nproject trusts.",
+            "maxLength": 255,
+            "minLength": 1
+          },
+          "subject": {
+            "type": "string",
+            "description": "The person's subject at that issuer: printable characters.",
+            "maxLength": 255,
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "issuer": "https://accounts.acme.example",
+            "subject": "248289761001"
+          }
+        ]
+      },
+      "EngineKey": {
+        "type": "object",
+        "description": "The engine's own public key (RFC 8037), named by its RFC 7638 thumbprint: what checks the client\nassertions the engine signs at the team issuer. It is no key of platform or governance tokens.",
+        "required": [
+          "kid",
+          "x",
+          "kty",
+          "alg",
+          "crv",
+          "use"
+        ],
+        "properties": {
+          "alg": {
+            "type": "string",
+            "enum": [
+              "EdDSA"
+            ]
+          },
+          "crv": {
+            "type": "string",
+            "enum": [
+              "Ed25519"
+            ]
+          },
+          "kid": {
+            "type": "string",
+            "description": "Its RFC 7638 thumbprint, the `kid` of every assertion it signs."
+          },
+          "kty": {
+            "type": "string",
+            "enum": [
+              "OKP"
+            ]
+          },
+          "use": {
+            "type": "string",
+            "enum": [
+              "sig"
+            ]
+          },
+          "x": {
+            "type": "string"
+          }
+        },
+        "examples": [
+          {
+            "alg": "EdDSA",
+            "crv": "Ed25519",
+            "kid": "kPrK_qmxVWaYVA9wwBF6Iuo3vVzz7TxHCTwXBygrS4k",
+            "kty": "OKP",
+            "use": "sig",
+            "x": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"
+          }
+        ]
+      },
+      "Error": {
+        "type": "object",
+        "description": "What went wrong, in the platform API's own words.",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "description": "The refusal's case, where a client draws the cases of one status apart; most refusals name none.",
+            "enum": [
+              "app_listed",
+              "platform_client"
+            ]
+          }
+        },
+        "examples": [
+          {
+            "error": "the approval was already answered"
+          }
+        ]
+      },
+      "NewDeployCredential": {
+        "type": "object",
+        "description": "What a deploy credential is asked with: the person who deploys with it, whom the engine finds or\nadds by issuer and subject and every version deployed with it names; or no one, as a deploy from\nCI asks, the same as an empty body.",
+        "properties": {
+          "person": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Deployer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "person": {
+              "issuer": "https://accounts.acme.example",
+              "subject": "248289761001"
+            }
+          },
+          {}
+        ]
+      },
+      "NewProject": {
+        "type": "object",
+        "description": "A project to make: its name, the identity providers it trusts to sign its people in, and whether\nthe builder's team governs it, each set only now.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1
+          },
+          "oidc": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TrustedProvider"
+            },
+            "description": "The OIDC providers the project trusts, each issuer named once: at least one for a project\nwhose admins redeem its invitation; any for a team project, whose providers are for its end\nusers alone.",
+            "maxItems": 8
+          },
+          "team": {
+            "type": "boolean",
+            "description": "Whether the builder's team governs the project: its admins sign in at the engine's team\nissuer alone, are the people whose role claim names the project, and no invitation is made.\nRefused on an engine without a team issuer.",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "name": "acme-notes",
+            "oidc": [
+              {
+                "client_id": "aikuora-acme-notes",
+                "issuer": "https://accounts.acme.example"
+              }
+            ]
+          },
+          {
+            "name": "acme-team",
+            "team": true
+          }
+        ]
+      },
+      "PersonUsage": {
+        "type": "object",
+        "description": "What one person who asked used of a meter's kind.",
+        "required": [
+          "person_id",
+          "quantity"
+        ],
+        "properties": {
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The person, as a platform token names them in `sub`; null for usage metered before the\nplatform knew who asked."
+          },
+          "quantity": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          }
+        },
+        "examples": [
+          {
+            "person_id": "4b2e8d1c-6a3f-4e9b-8c7d-2f1a0e9b8c7d",
+            "quantity": 2
+          }
+        ]
+      },
+      "Project": {
+        "type": "object",
+        "description": "A project just made, and, unless the team governs it, its first project admin's invitation: the\ntoken a governance client passes to `authorize`, whose sign-in redeems it; the invitation is\nshown only now.",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "invitation": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Absent for a team project, which has no invitation."
+          }
+        },
+        "examples": [
+          {
+            "id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
+            "invitation": "5d0c7a52-8e1f-4b3a-9c6d-2e7f1a0b3c94"
+          },
+          {
+            "id": "6b1d2f0c-9a01-4c4e-9d55-0b0e7f4e7c55"
+          }
+        ]
+      },
+      "ProjectUsage": {
+        "type": "object",
+        "description": "A project's usage in a period, from `from`, included, to `to`, excluded, by when each unit was\nmetered: one total per meter and kind it used, so a kind it did not use is absent.",
+        "required": [
+          "from",
+          "to",
+          "totals"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "to": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "totals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UsageTotal"
+            }
+          }
+        },
+        "examples": [
+          {
+            "from": "2026-12-01T00:00:00Z",
+            "to": "2027-01-01T00:00:00Z",
+            "totals": [
+              {
+                "kind": "milliseconds",
+                "meter": "compute",
+                "people": [
+                  {
+                    "person_id": "4b2e8d1c-6a3f-4e9b-8c7d-2f1a0e9b8c7d",
+                    "quantity": 412
+                  }
+                ],
+                "quantity": 412
+              },
+              {
+                "kind": "input",
+                "meter": "model_tokens",
+                "people": [
+                  {
+                    "person_id": "4b2e8d1c-6a3f-4e9b-8c7d-2f1a0e9b8c7d",
+                    "quantity": 1530
+                  },
+                  {
+                    "person_id": null,
+                    "quantity": 300
+                  }
+                ],
+                "quantity": 1830
+              }
+            ]
+          }
+        ]
+      },
+      "ProviderKind": {
+        "type": "string",
+        "description": "The API a declared model provider speaks: `anthropic`, the Messages API, or `openai`, the\nResponses API. A model key is sealed for one kind, so it never opens for another under the\nsame name.",
+        "enum": [
+          "anthropic",
+          "openai"
+        ],
+        "examples": [
+          "anthropic"
+        ]
+      },
+      "Sealing": {
+        "type": "object",
+        "description": "The project's public key to seal a provider's client secret for, its id, and the one-use ticket to seal it with, which replaces any earlier ticket of that provider.",
+        "required": [
+          "key",
+          "public_key",
+          "ticket"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "public_key": {
+            "type": "string",
+            "description": "The X25519 public key: 32 bytes, unpadded base64url.",
+            "pattern": "^[A-Za-z0-9_-]{43}$"
+          },
+          "ticket": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "examples": [
+          {
+            "key": "00000000-0000-4000-8000-000000000001",
+            "public_key": "Hq0b6M6eN0UOm3S5Gm5xP3yE0y3Q4bFq9mZ8wK1c2Dk",
+            "ticket": "9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b"
+          }
+        ]
+      },
+      "SealingRequest": {
+        "type": "object",
+        "description": "The provider whose client secret is about to be sealed.",
+        "required": [
+          "issuer"
+        ],
+        "properties": {
+          "issuer": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "issuer": "https://accounts.acme.example"
+          }
+        ]
+      },
+      "SessionSummary": {
+        "type": "object",
+        "description": "A session of the project: its agent, where it stands, and when it was opened.",
+        "required": [
+          "id",
+          "agent",
+          "state",
+          "created_at"
+        ],
+        "properties": {
+          "agent": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "idle",
+              "working",
+              "waiting"
+            ]
+          }
+        },
+        "examples": [
+          {
+            "agent": "assistant",
+            "created_at": "2026-12-21T10:00:00Z",
+            "id": "2c9d4e1f-7a3b-4c5d-8e6f-1a2b3c4d5e6f",
+            "state": "idle"
+          }
+        ]
+      },
+      "SessionTrace": {
+        "type": "object",
+        "description": "A session's trace: the session, then each turn's steps in the order the turn took them.",
+        "required": [
+          "session",
+          "turns"
+        ],
+        "properties": {
+          "session": {
+            "$ref": "#/components/schemas/SessionSummary"
+          },
+          "turns": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TurnTrace"
+            }
+          }
+        },
+        "examples": [
+          {
+            "session": {
+              "agent": "assistant",
+              "created_at": "2026-12-21T10:00:00Z",
+              "id": "2c9d4e1f-7a3b-4c5d-8e6f-1a2b3c4d5e6f",
+              "state": "idle"
+            },
+            "turns": [
+              {
+                "steps": [
+                  {
+                    "duration_ms": 2010,
+                    "error_code": null,
+                    "finish": null,
+                    "kind": "tool",
+                    "model": null,
+                    "provider": null,
+                    "run_state": "succeeded",
+                    "session_step": "t1/a1/c1",
+                    "start": "2026-12-21T10:00:03Z",
+                    "state": "succeeded",
+                    "tokens": null,
+                    "tool": "add_note"
+                  }
+                ],
+                "turn": 1
+              }
+            ]
+          }
+        ]
+      },
+      "Sessions": {
+        "type": "object",
+        "required": [
+          "sessions"
+        ],
+        "properties": {
+          "sessions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SessionSummary"
+            }
+          }
+        },
+        "examples": [
+          {
+            "sessions": [
+              {
+                "agent": "assistant",
+                "created_at": "2026-12-21T10:00:00Z",
+                "id": "2c9d4e1f-7a3b-4c5d-8e6f-1a2b3c4d5e6f",
+                "state": "idle"
+              }
+            ]
+          }
+        ]
+      },
+      "TraceProvider": {
+        "type": "object",
+        "description": "The provider a model step asked: its declared name and the API it speaks.",
+        "required": [
+          "name",
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/ProviderKind"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "examples": [
+          {
+            "kind": "anthropic",
+            "name": "anthropic"
+          }
+        ]
+      },
+      "TraceStep": {
+        "type": "object",
+        "description": "One step of a turn: a model step or a tool call, without its content.",
+        "required": [
+          "session_step",
+          "kind",
+          "state",
+          "start",
+          "duration_ms",
+          "provider",
+          "model",
+          "tokens",
+          "finish",
+          "tool",
+          "run_state",
+          "error_code"
+        ],
+        "properties": {
+          "duration_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "error_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A failure's code, or why the record refused a model step."
+          },
+          "finish": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "model",
+              "tool"
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "provider": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TraceProvider"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "run_state": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The state of the run a tool call started, once it has one."
+          },
+          "session_step": {
+            "type": "string"
+          },
+          "start": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "description": "A model step's `open`, `answered`, `failed`, `uncertain` or `refused`; a tool call's\n`called`, `waiting`, `succeeded` or `failed`."
+          },
+          "tokens": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The tokens metered for a model step, by kind.",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "tool": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "examples": [
+          {
+            "duration_ms": 1830,
+            "error_code": null,
+            "finish": "tool_calls",
+            "kind": "model",
+            "model": "claude-sonnet-4-5",
+            "provider": {
+              "kind": "anthropic",
+              "name": "anthropic"
+            },
+            "run_state": null,
+            "session_step": "t1/a1/1",
+            "start": "2026-12-21T10:00:01Z",
+            "state": "answered",
+            "tokens": {
+              "input": 812,
+              "output": 64
+            },
+            "tool": null
+          }
+        ]
+      },
+      "TrustedProvider": {
+        "type": "object",
+        "description": "An identity provider a project trusts: its issuer, and the platform's client id there.",
+        "required": [
+          "issuer",
+          "client_id"
+        ],
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "The platform's client id at that provider: printable, without whitespace.",
+            "maxLength": 255,
+            "minLength": 1,
+            "pattern": "^[^\\s\\x00-\\x1f\\x7f]+$"
+          },
+          "issuer": {
+            "type": "string",
+            "description": "The OIDC issuer, an `https://` URL, or an `http://localhost` one on a platform on one\nmachine whose operator allows it.",
+            "maxLength": 255,
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "client_id": "aikuora-acme-notes",
+            "issuer": "https://accounts.acme.example"
+          }
+        ]
+      },
+      "TurnTrace": {
+        "type": "object",
+        "required": [
+          "turn",
+          "steps"
+        ],
+        "properties": {
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TraceStep"
+            }
+          },
+          "turn": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          }
+        },
+        "examples": [
+          {
+            "steps": [
+              {
+                "duration_ms": 420,
+                "error_code": "rate_limited",
+                "finish": null,
+                "kind": "model",
+                "model": "claude-sonnet-4-5",
+                "provider": {
+                  "kind": "anthropic",
+                  "name": "anthropic"
+                },
+                "run_state": null,
+                "session_step": "t1/a1/1",
+                "start": "2026-12-21T10:00:01Z",
+                "state": "failed",
+                "tokens": {},
+                "tool": null
+              }
+            ],
+            "turn": 1
+          }
+        ]
+      },
+      "UsageTotal": {
+        "type": "object",
+        "description": "What the project used of one kind of a meter in the period, in all and per person who asked:\n`model_tokens` by kind of token, `executions` as `tool_call` and `external_call`, and\n`compute` as the `milliseconds` its runs' attempts spent in `sandbox`.",
+        "required": [
+          "meter",
+          "kind",
+          "quantity",
+          "people"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "input",
+              "output",
+              "cache_read",
+              "cache_write",
+              "reasoning",
+              "tool_call",
+              "external_call",
+              "milliseconds"
+            ]
+          },
+          "meter": {
+            "type": "string",
+            "enum": [
+              "model_tokens",
+              "executions",
+              "compute"
+            ]
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PersonUsage"
+            }
+          },
+          "quantity": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          }
+        },
+        "examples": [
+          {
+            "kind": "tool_call",
+            "meter": "executions",
+            "people": [
+              {
+                "person_id": "4b2e8d1c-6a3f-4e9b-8c7d-2f1a0e9b8c7d",
+                "quantity": 2
+              }
+            ],
+            "quantity": 2
+          }
+        ]
+      }
+    },
+    "securitySchemes": {
+      "operator": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  }
+}

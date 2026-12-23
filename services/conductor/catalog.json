@@ -1,0 +1,52 @@
+{
+  "migration_role": "aikuora_migrator",
+  "application_role": "aikuora_conductor",
+  "retention_role": "aikuora_retention",
+  "restricted_tables": {
+    "operator_credential": "aikuora_conductor",
+    "feed_floor": "aikuora_conductor"
+  },
+  "retention_period": "1 year",
+  "entry_time_column": "recorded_at",
+  "erasure_function": "erase_record_content",
+  "project_setting": "aikuora.project_id",
+  "org_setting": "aikuora.org_id",
+  "work_functions": [
+    {
+      "name": "projects_with_work",
+      "owner": "aikuora_work",
+      "columns": [
+        "project_id",
+        "state"
+      ]
+    },
+    {
+      "name": "projects_with_turns",
+      "owner": "aikuora_work",
+      "columns": [
+        "project_id",
+        "state"
+      ]
+    },
+    {
+      "name": "projects_with_approvals",
+      "owner": "aikuora_work",
+      "columns": [
+        "project_id",
+        "state"
+      ]
+    },
+    {
+      "name": "projects_to_feed",
+      "owner": "aikuora_work",
+      "columns": [
+        "project_id",
+        "seq"
+      ]
+    }
+  ],
+  "operator_tables": {
+    "event": "aikuora.operator_id"
+  },
+  "expiry_function": "expire_events"
+}

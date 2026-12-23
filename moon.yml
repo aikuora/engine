@@ -1,0 +1,284 @@
+# The repository's tasks. Each lists its exact inputs, so `moon ci` runs only what a change affects,
+# and `check` runs every check whatever changed. Compiling tasks go through `tools/cargo.sh`.
+layer: 'tool'
+
+project:
+  title: 'repo'
+  description: 'The checks, tests and setup of the whole repository.'
+
+fileGroups:
+  rust:
+    - '**/*.rs'
+    - '**/Cargo.toml'
+    - 'Cargo.lock'
+    - 'rust-toolchain.toml'
+    - 'clippy.toml'
+    - '.config/nextest.toml'
+    - 'tools/cargo.sh'
+  code:
+    - '**/*.{rs,ts,tsx,js,jsx,mjs,cjs,py,sql}'
+  # The checks' own code: a change to it reruns every check it implements.
+  checks:
+    - 'tools/checks/src/**/*'
+    - 'tools/checks/Cargo.toml'
+    - 'Cargo.lock'
+    - 'rust-toolchain.toml'
+
+taskOptions:
+  shell: false
+
+tasks:
+  # Installs what a first `proto install` cannot. proto ignores the plugins of a folder it does
+  # not trust, so a clean clone gets only proto's built-in tools until the repository is trusted;
+  # running setup is the decision to trust it. Then the Node devtools and the git hooks.
+  setup:
+    script: 'proto trust . && proto install && pnpm install --frozen-lockfile && lefthook install'
+    options:
+      cache: false
+      runInCI: false
+
+  # Puts the `checks` binary in target/tools/bin, the copy the checks run, so a test or a build
+  # that replaces target/debug/checks never touches a check that is running it.
+  build-checks:
+    command: 'sh tools/cargo.sh install --quiet --locked --debug --force --path tools/checks --root target/tools --target-dir target'
+    inputs: ['@group(checks)']
+    options:
+      cache: false
+
+  format:
+    script: "cargo fmt --all && pnpm exec vp fmt '**/*.{ts,tsx}'"
+    inputs: ['**/*.rs', '**/*.ts', '**/*.tsx']
+    options:
+      cache: false
+      runInCI: false
+
+  format-check:
+    command: 'cargo fmt --all --check'
+    inputs: ['**/*.rs', 'rust-toolchain.toml']
+
+  # TypeScript code Oxfmt would change, any Oxlint warning, and any type error.
+  ts-format-check:
+    command: "pnpm exec vp fmt --check '**/*.{ts,tsx}'"
+    inputs: ['**/*.ts', '**/*.tsx', 'vite.config.ts', 'package.json']
+
+  ts-lint:
+    command: 'pnpm exec vp lint --deny-warnings'
+    inputs: ['**/*.ts', '**/*.tsx', 'vite.config.ts', 'package.json']
+
+  # The engine's end-to-end test with its notes API, against the clients and types generated from
+  # the contracts it uses.
+  typecheck:
+    command: 'pnpm exec tsc --noEmit -p services/conductor/tests/e2e/tsconfig.json'
+    deps: ['~:e2e-generate']
+    inputs:
+      - '**/*.ts'
+      - '**/*.tsx'
+      - '**/tsconfig*.json'
+      - 'contracts/external/project.schema.json'
+      - 'contracts/external/platform.openapi.json'
+      - 'contracts/external/governance.openapi.json'
+      - 'contracts/external/operation.openapi.json'
+      - 'contracts/external/deploy.openapi.json'
+      - 'contracts/external/events.openapi.json'
+      - 'contracts/external/sealed.schema.json'
+      - '**/package.json'
+
+  # The engine's end-to-end test's clients of the platform, governance, operation, deploy and events
+  # APIs and the project format's types, generated from the contracts once for every task that reads
+  # them, since orval empties its folder before writing and two runs at once would race.
+  e2e-generate:
+    command: 'pnpm --filter e2e --silent run generate'
+    inputs:
+      - 'services/conductor/tests/e2e/orval.config.ts'
+      - 'contracts/external/platform.openapi.json'
+      - 'contracts/external/governance.openapi.json'
+      - 'contracts/external/operation.openapi.json'
+      - 'contracts/external/deploy.openapi.json'
+      - 'contracts/external/events.openapi.json'
+      - 'contracts/external/sealed.schema.json'
+      - 'contracts/external/project.schema.json'
+      - 'pnpm-lock.yaml'
+    outputs: ['services/conductor/tests/e2e/generated/**/*']
+
+  clippy:
+    command: 'sh tools/cargo.sh clippy --workspace --all-targets --locked -- -D warnings'
+    inputs: ['@group(rust)']
+
+  # Bans, licenses, sources and advisories; advisories need the network.
+  deny:
+    command: 'cargo deny --locked check'
+    inputs: ['**/Cargo.toml', 'Cargo.lock', 'deny.toml']
+
+  filesize:
+    command: 'target/tools/bin/checks filesize .'
+    deps: ['~:build-checks']
+    inputs: ['@group(code)', '@group(checks)']
+
+  reasons:
+    command: 'target/tools/bin/checks reasons .'
+    deps: ['~:build-checks']
+    inputs: ['@group(code)', '**/deny.toml', '@group(checks)']
+
+  lint-config:
+    command: 'target/tools/bin/checks lint-config .'
+    deps: ['~:build-checks']
+    inputs: ['**/Cargo.toml', '**/clippy.toml', '**/.clippy.toml', '**/rustfmt.toml', '**/.rustfmt.toml', '**/.cargo/**/*', '@group(checks)']
+
+  complexity:
+    command: 'target/tools/bin/checks complexity .'
+    deps: ['~:build-checks']
+    inputs: ['@group(code)', '@group(checks)']
+
+  duplication:
+    command: 'target/tools/bin/checks duplication .'
+    deps: ['~:build-checks']
+    inputs: ['@group(code)', '.jscpd.json', '@group(checks)']
+
+  # The layers of every unit's modules, and that no module reaches into another's layers.
+  layers:
+    command: 'target/tools/bin/checks layers .'
+    deps: ['~:build-checks']
+    inputs: ['services/**/*.rs', '@group(checks)']
+
+  # Unit tests, the contract tests and the checks' fixture tests; the catalog's tests and the
+  # units' tests in PostgreSQL or OpenBao, named `..._in_postgres` or `..._in_openbao`, need
+  # containers and run apart. The contracts are inputs, so a hand edit of one reruns the test that
+  # compares it with the code.
+  test:
+    command: "sh tools/cargo.sh nextest run --workspace --locked --no-tests=pass -E 'not binary(~catalog) and not test(~in_postgres) and not test(~in_openbao)'"
+    inputs: ['@group(rust)', 'contracts/**/*', 'tools/checks/tests/**/*', 'deny.toml', '.jscpd.json', '.prototools']
+
+  # Writes every generated contract from the code of the unit that owns it: each unit's
+  # `its_documents_are_committed` writes its documents instead of comparing them.
+  contracts:
+    command: "sh tools/cargo.sh nextest run -p conductor -p vault -p egress --locked -E 'test(=api::tests::its_documents_are_committed)'"
+    env:
+      UPDATE_CONTRACTS: '1'
+    options:
+      cache: false
+      runInCI: false
+
+  # Vulnerabilities in every lockfile. The license list binds what ships, which cargo-deny judges;
+  # the pnpm lockfile at the root holds devtools, which the list does not bind, and the one under
+  # `services/sandbox/compiler` holds ComponentizeJS and jco, which ship in `sandbox`'s image.
+  osv:
+    command: 'osv-scanner scan source --recursive .'
+    inputs: ['Cargo.lock', 'pnpm-lock.yaml', 'services/sandbox/compiler/pnpm-lock.yaml', 'osv-scanner.toml']
+
+  # The whole history, with any secret redacted from the output, by `betterleaks.toml`'s rules.
+  secrets:
+    command: 'betterleaks git --config betterleaks.toml --redact --no-banner .'
+    inputs: ['**/*']
+
+  # Links between the repository's own files; `links-external` adds every web address, nightly.
+  links:
+    command: 'lychee --offline --no-progress --include-fragments --exclude-path node_modules --exclude-path target .'
+    # Any file, since deleting or moving a linked file breaks a link as much as editing the link.
+    inputs: ['**/*']
+
+  links-external:
+    command: 'lychee --no-progress --include-fragments --exclude-path node_modules --exclude-path target .'
+    inputs: ['**/*.md']
+    options:
+      runInCI: false
+
+  # The Mermaid diagrams of the Markdown files a change touches.
+  diagrams:
+    command: 'sh tools/diagrams.sh'
+    inputs: ['**/*.md', 'tools/diagrams.sh', 'pnpm-lock.yaml']
+    options:
+      affectedFiles: 'args'
+
+  workflows:
+    command: 'actionlint'
+    inputs: ['.github/workflows/**/*']
+
+  # Line coverage of every test, measured nightly.
+  coverage:
+    command: "sh tools/cargo.sh llvm-cov nextest --workspace --locked --no-tests=pass -E 'not binary(~catalog) and not test(~in_postgres) and not test(~in_openbao)'"
+    inputs: ['@group(rust)', 'tools/checks/tests/**/*']
+    options:
+      runInCI: false
+
+  # The architecture checks of every unit's migrations, and the catalog check's own fixture tests,
+  # in PostgreSQL containers.
+  catalog:
+    # testcontainers reads only DOCKER_HOST, not docker's current context, which can point at any
+    # provider's socket; without it, it would wait on the default socket.
+    script: |
+      export DOCKER_HOST="${DOCKER_HOST:-$(docker context inspect --format '{{.Endpoints.docker.Host}}')}"
+      target/tools/bin/checks catalog . && sh tools/cargo.sh nextest run -p checks --locked -E 'binary(~catalog)'
+    deps: ['~:build-checks']
+    inputs:
+      - 'services/*/migrations/**/*'
+      - 'services/*/catalog.json'
+      - 'tools/checks/src/*.rs'
+      - 'tools/checks/Cargo.toml'
+      - 'Cargo.toml'
+      - 'tools/checks/src/catalog/**/*'
+      - 'tools/checks/tests/catalog*.rs'
+      - 'tools/checks/tests/common/**/*'
+      - 'tools/checks/tests/fixtures/catalog/**/*'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+
+  # The units' tests against their own migrations in PostgreSQL containers, and against OpenBao.
+  integration:
+    script: |
+      export DOCKER_HOST="${DOCKER_HOST:-$(docker context inspect --format '{{.Endpoints.docker.Host}}')}"
+      sh tools/cargo.sh nextest run --workspace --locked --no-tests=pass -E 'test(~in_postgres) or test(~in_openbao)'
+    inputs: ['@group(rust)', 'services/*/migrations/**/*', 'services/*/database/**/*']
+
+  # The engine's own deploy of its fixtures, governed, used and followed through its APIs, end to
+  # end, in Docker under a Compose project of its own: the platform, the notes API and the test
+  # model provider. No test drives a browser.
+  e2e:
+    script: |
+      set -e
+      export DOCKER_HOST="${DOCKER_HOST:-$(docker context inspect --format '{{.Endpoints.docker.Host}}')}"
+      pnpm --filter e2e --silent run e2e
+    deps: ['~:e2e-generate']
+    inputs:
+      - '@group(rust)'
+      - '**/*.ts'
+      - 'contracts/**/*'
+      - 'services/*/migrations/**/*'
+      - 'services/*/database/**/*'
+      - 'services/conductor/tests/e2e/**/*'
+      - '!services/conductor/tests/e2e/generated/**/*'
+      - 'services/sandbox/compiler/**/*'
+      - 'compose.yaml'
+      - 'Dockerfile'
+      - '.dockerignore'
+      - 'deploy/local/**/*'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+
+  # Every check, changed or not.
+  check:
+    command: 'echo every check passed'
+    deps:
+      - '~:format-check'
+      - '~:ts-format-check'
+      - '~:ts-lint'
+      - '~:typecheck'
+      - '~:clippy'
+      - '~:deny'
+      - '~:filesize'
+      - '~:reasons'
+      - '~:lint-config'
+      - '~:complexity'
+      - '~:duplication'
+      - '~:layers'
+      - '~:osv'
+      - '~:secrets'
+      - '~:links'
+      - '~:diagrams'
+      - 'local:test'
+      - '~:workflows'
+      - '~:test'
+      - '~:catalog'
+      - '~:integration'
+    options:
+      cache: false
+      runInCI: false
