@@ -40,6 +40,9 @@ jobs:
         with:
           auto-install: true
           cache: false
+      # With no cache to bring the toolchain, the first tasks would each install it at once, and
+      # rustup's downloads break one another.
+      - run: rustup toolchain install
       - run: pnpm install --frozen-lockfile
       # moon skips a task marked runInCI: false, as repo:check is so `moon ci` never runs
       # everything, whenever CI is set, so this step unsets it.
