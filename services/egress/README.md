@@ -48,7 +48,7 @@ to start when any setting is missing or invalid. Every connection goes
 through the `link` crate, which reaches only its configured base URL, follows no redirect, uses
 no proxy, and reads at most 64 KiB of an external system's or an OIDC provider's answer. `egress`
 reaches connectors' external systems, OIDC providers and model providers over HTTPS, verified
-against the system's certificate authorities, which its image alone carries.
+against the certificate authorities its image carries.
 
 ```mermaid
 flowchart LR

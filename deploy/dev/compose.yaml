@@ -160,7 +160,7 @@ services:
     ports:
       - "127.0.0.1:${AIKUORA_PLATFORM_PORT:?the host port of the platform}:8080"
     healthcheck:
-      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 4<>/dev/tcp/127.0.0.1/8081"]
+      test: ["CMD", "listening", "8080", "8081"]
       interval: 1s
       retries: 60
 
@@ -240,7 +240,7 @@ services:
       vault-migrate: { condition: service_completed_successfully }
       openbao-init: { condition: service_completed_successfully }
     healthcheck:
-      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080"]
+      test: ["CMD", "listening", "8080"]
       interval: 1s
       retries: 60
 
@@ -282,7 +282,7 @@ services:
       model: { condition: service_healthy }
       standin: { condition: service_healthy }
     healthcheck:
-      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080"]
+      test: ["CMD", "listening", "8080"]
       interval: 1s
       retries: 60
 
@@ -327,7 +327,7 @@ services:
       - "127.0.0.1:${AIKUORA_ISSUER_PORT:?the host port of the issuer}:8080"
       - "127.0.0.1::8081"
     healthcheck:
-      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080"]
+      test: ["CMD", "listening", "8080"]
       interval: 1s
       retries: 60
 
@@ -338,7 +338,7 @@ services:
     ports:
       - "127.0.0.1::8081"
     healthcheck:
-      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8081"]
+      test: ["CMD", "listening", "8081"]
       interval: 1s
       retries: 60
 
@@ -350,7 +350,7 @@ services:
     ports:
       - "127.0.0.1::8081"
     healthcheck:
-      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8081"]
+      test: ["CMD", "listening", "8081"]
       interval: 1s
       retries: 60
 
