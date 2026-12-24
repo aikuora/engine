@@ -24,7 +24,8 @@
       "release-type": "simple",
       "component": "engine",
       "package-name": "engine",
-      "initial-version": "0.1.0"
+      "initial-version": "0.1.0",
+      "extra-files": ["crates/link/src/lib.rs"]
     }
   }
 }

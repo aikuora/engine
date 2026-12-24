@@ -24,7 +24,9 @@ flowchart LR
 It speaks plain HTTP unless built with its `tls` feature, which every unit turns on: then it speaks
 HTTPS with rustls on the aws-lc-rs provider, with post-quantum key exchange, trusting the operating
 system's certificate store, set on each client so nothing is installed for the whole process;
-`egress` reaches the systems outside the platform so. A unit reaches another with
+`egress` reaches the systems outside the platform so, and each of its requests that names no sender
+carries `USER_AGENT`, the engine's name and version, since some systems refuse a request without
+one. A unit reaches another with
 `Link::internal` instead, built with `tls`: it takes the base URL and the installation's
 `Authority`, read once at start from its PEM file (`Authority::read`), and trusts only that
 authority, never the system's roots, so a certificate a public authority issued for a unit's name
@@ -64,7 +66,7 @@ URL type `link` parses with, re-exported so a unit reads addresses as `link` rea
 caller's, so its tests give short ones. `path_of` gives the path and query of an address below the
 base, the one way to turn a full address a library builds back into a path `link` sends. `HeaderMap`
 is re-exported so a caller builds headers as `link` sends them.
-Interface: `Link`, `Outgoing`, `Basic`, `Answer`, `ClientError`, `Url`, `HeaderMap`,
+Interface: `Link`, `Outgoing`, `Basic`, `Answer`, `ClientError`, `Url`, `HeaderMap`, `USER_AGENT`,
 `StreamRequest`, `StreamLimits`, `Streamed`, `on_loopback`; with `tls`, `Authority` and
 `Link::internal`; with `serve`, `Identity`, `TlsListener`, `ServeError` and `HANDSHAKE_LIMIT`.
 `deny.toml` names the few crates that may wrap an HTTP client, `link` among them.
