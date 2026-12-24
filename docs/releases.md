@@ -77,7 +77,8 @@ Below 1.0, `feat` raises the minor version, `fix`, `perf` and `revert` raise the
 breaking change also raises the minor. The other types raise nothing, and a changelog that would list
 nothing makes no release. `release-please-config.json` holds these settings and
 `.release-please-manifest.json` the last released version: at `0.0.0`, `initial-version` makes the
-first release 0.1.0. The `Cargo.toml` files keep `0.0.0`, since no crate is published. Each contract
+first release 0.1.0. The release also writes the version into `crates/link/src/lib.rs`, in the `User-Agent` `egress`
+sends. The `Cargo.toml` files keep `0.0.0`, since no crate is published. Each contract
 has a version of its own, in its document.
 
 ## Rehearsing a release

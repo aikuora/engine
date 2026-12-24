@@ -362,6 +362,34 @@ async fn pieces(answer: &mut Streamed) -> Result<Vec<String>, ClientError> {
     Ok(read)
 }
 
+/// The `User-Agent` line of a request a raw server read.
+fn agent_of(request: &str) -> Vec<&str> {
+    request
+        .lines()
+        .filter_map(|line| line.strip_prefix("user-agent: "))
+        .collect()
+}
+
+#[tokio::test]
+async fn names_the_engine_unless_the_request_names_who_sends_it() {
+    const ANSWER: &str = "HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n";
+    let (base, request) = raw(vec![Step::Write(ANSWER)]).await;
+    let client = Link::new(&base).unwrap();
+    client.post_json("/answer", &"hello").await.unwrap();
+    assert_eq!(agent_of(&request.await.unwrap()), [USER_AGENT]);
+
+    let (base, request) = raw(vec![Step::Write(ANSWER)]).await;
+    let mut own = streamed("/answer");
+    own.headers
+        .insert("user-agent", "its-own/1".parse().unwrap());
+    let client = Link::new(&base).unwrap();
+    client
+        .send_streaming(own, limits(9, 5_000, 5_000))
+        .await
+        .unwrap();
+    assert_eq!(agent_of(&request.await.unwrap()), ["its-own/1"]);
+}
+
 #[tokio::test]
 async fn streams_each_piece_as_it_comes_with_the_headers_both_ways() {
     let steps = vec![

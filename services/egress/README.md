@@ -99,8 +99,9 @@ answer alone, with no body when the facts are empty (`leaving`), once the tool's
 those facts; any other fact or value, or a field beside them, a header's name among them, since a
 tool's call has no headers of its own, sends nothing (`409`). `send_call` then opens the
 credential of its connector, and sends the call with the headers egress writes itself:
-`Authorization: Bearer <credential>`, `Idempotency-Key: <step id>`, and the `Host` and
-`Content-Length` `link` writes from the connector's address and the body; no header of the request
+`Authorization: Bearer <credential>`, `Idempotency-Key: <step id>`, the `Host` and
+`Content-Length` `link` writes from the connector's address and the body, and `link`'s
+`User-Agent`, which names the engine and its version and nothing of the project; no header of the request
 `sandbox` sent egress goes on. It replaces every occurrence of the credential in the answer's body
 with `[credential]`. If `conductor` refuses the call or cannot be asked, nothing is sent. The call's outcome then goes to `conductor`, which
 keeps it as its step's answer: the answer with the credential struck, or uncertain when the
