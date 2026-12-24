@@ -123,6 +123,7 @@ moon run repo:format
 | Run the unit tests, the contract tests and the checks' fixture tests | `moon run repo:test` |
 | Check that the local run's cleanup removes only the images this repository built | `moon run local:test` |
 | Check that the Compose file for published images matches the repository's files and keeps the protections of `compose.yaml` | `moon run dev:test` |
+| Check the scripts that build and publish a release, with no Docker | `moon run release:test` |
 | Write every generated contract from its unit's code | `moon run repo:contracts` |
 | Check the migrations' catalog, in containers | `moon run repo:catalog` |
 | Run the units' tests against their migrations in PostgreSQL, and against OpenBao, in containers | `moon run repo:integration` |
@@ -159,4 +160,5 @@ keeps what it is sent in memory and answers it back, never deployed either.
 | Document | What it answers |
 |---|---|
 | [docs/checks.md](docs/checks.md) | What does each check reject, when does the CI run it, and how do the hooks run them? |
+| [docs/releases.md](docs/releases.md) | How is the engine released, what does a release publish, and how is it rehearsed and verified? |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | How do I propose a change? |

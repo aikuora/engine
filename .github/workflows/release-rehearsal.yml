@@ -1,0 +1,22 @@
+# Rehearses a release, by hand and from any branch: the same checks, images and files the `release`
+# workflow would publish, left as this run's artifacts for a day. It can publish nothing: its token
+# only reads the repository, so GitHub refuses it any package, tag, Release or signature.
+name: release rehearsal
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer rehearsal of the same branch replaces the one in progress.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  candidate:
+    name: candidate
+    uses: ./.github/workflows/release-candidate.yml
+    with:
+      version: 0.0.0-rehearsal
