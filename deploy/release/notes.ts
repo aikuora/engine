@@ -23,7 +23,8 @@ ${table(images, false)}
 
 These four serve an engine that runs on one machine, and must never be deployed anywhere else: the
 test model accepts any key, the test issuer signs anyone in with no password, the key maker writes
-an installation's keys to a folder, and the stand-in keeps what it is sent in memory.
+an installation's keys to a folder, and the stand-in keeps what it is sent in memory. \`dev\` in their
+names says so too.
 
 ${table(images, true)}
 

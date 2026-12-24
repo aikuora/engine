@@ -11,13 +11,14 @@ they start.
 
 ## What a release publishes
 
-Eight images, each for arm64 and x86-64, as `ghcr.io/aikuora/engine-<name>`, tagged with the version
-and signed by digest with cosign, with no key: the signature's identity is the workflow and its tag.
+Eight images, each for arm64 and x86-64, on `ghcr.io/aikuora/`, tagged with the version and signed by
+digest with cosign, with no key: the signature's identity is the workflow and its tag. A published
+name is permanent, so the images for local use only say it in theirs, with `dev`.
 
 | Image | Where it may run |
 |---|---|
-| `conductor`, `vault`, `egress`, `sandbox` | Any installation of the engine |
-| `model`, `issuer`, `keys`, `standin` | **For local use only**: an engine on one machine. The test model accepts any key and the test issuer signs anyone in with no password, so they are never deployed anywhere else. Each has the label `com.aikuora.engine.local-use-only=true`, and the Release's text says it |
+| `engine-conductor`, `engine-vault`, `engine-egress`, `engine-sandbox` | Any installation of the engine |
+| `engine-dev-model`, `engine-dev-issuer`, `engine-dev-keys`, `engine-dev-standin` | **For local use only**: an engine on one machine. The test model accepts any key and the test issuer signs anyone in with no password, so they are never deployed anywhere else. Each has the label `com.aikuora.engine.local-use-only=true`, and the Release's text says it |
 
 The GitHub Release holds these files:
 
@@ -27,7 +28,8 @@ The GitHub Release holds these files:
 | `compose.yaml` | [`deploy/dev/compose.yaml`](../deploy/dev/compose.yaml), which runs the engine on one machine from the images |
 | The rest | Every contract of `contracts/external/`, under its own name |
 
-`images.json` is for scripts. `digest` is that of the index that joins both processors, the one to
+`images.json` is for scripts. It calls each image as the Compose file does, `conductor` or `model`,
+and `image` is its published name. `digest` is that of the index that joins both processors, the one to
 pull and to verify:
 
 ```json
@@ -110,7 +112,7 @@ node deploy/release/build.ts 0.0.0-rehearsal "$(git rev-parse HEAD)" target/rele
 | The repository's Actions secrets | `RELEASE_APP_PRIVATE_KEY` | That App's private key, replaced every year |
 | The repository's environments | `release` | Deployments allowed only from tags matching `engine-v*`; no secrets |
 | The repository's rulesets | Release tags | Only that App may create, move or delete a tag matching `engine-v*` |
-| The organization's packages | `engine-<name>` | One per image, private after its first push until a maintainer makes it public, which cannot be undone |
+| The organization's packages | `engine-<name>`, `engine-dev-<name>` | One per image, private after its first push until a maintainer makes it public, which cannot be undone |
 
 ## Turning releases on
 
