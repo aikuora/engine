@@ -112,6 +112,10 @@ test("images.json names each image by the digest its index has, for both process
 test("the four images for local use only say so on themselves, in images.json, in the notes and by name", () => {
   const marked = IMAGES.filter((image) => labels(image, "", "")[LOCAL_USE_LABEL] === "true");
   assert.deepEqual(marked.map(({ name }) => name).toSorted(), LOCAL);
+  for (const image of IMAGES) {
+    const title = labels(image, "", "")["org.opencontainers.image.title"];
+    assert.equal(`ghcr.io/aikuora/${title}`, NAMES[image.name]);
+  }
   const listed = Object.entries(published.images).filter(([, { localUseOnly }]) => localUseOnly);
   assert.deepEqual(listed.map(([name]) => name).toSorted(), LOCAL);
   const [before = "", local = ""] = readFileSync(join(release, "notes.md"), "utf8").split(
