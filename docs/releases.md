@@ -112,7 +112,7 @@ node deploy/release/build.ts 0.0.0-rehearsal "$(git rev-parse HEAD)" target/rele
 | The repository's Actions secrets | `RELEASE_APP_PRIVATE_KEY` | That App's private key, replaced every year |
 | The repository's environments | `release` | Deployments allowed only from tags matching `engine-v*`; no secrets |
 | The repository's rulesets | Release tags | Only that App may create, move or delete a tag matching `engine-v*` |
-| The organization's packages | `engine-<name>`, `engine-dev-<name>` | One per image, private after its first push until a maintainer makes it public, which cannot be undone |
+| The organization's packages | `engine-<name>`, `engine-dev-<name>` | One per image. A package that a workflow first pushes with its own token takes the visibility of the workflow's repository, so each is public from its first push, which cannot be undone |
 
 ## Turning releases on
 
@@ -126,9 +126,9 @@ A maintainer does this once, in this order:
    exist, open to every branch, the first time a job names it.
 4. **Set `RELEASES` to `on`.** The next push to `main` opens the release pull request with 0.1.0;
    running the last run of `main` again does too.
-5. **Merge the release pull request,** which starts the release.
-6. **Make each package public,** in its settings on GitHub, once the `release` workflow passes. Until
-   then only the organization can pull the images.
+5. **Merge the release pull request,** which starts the release and makes its images public.
+6. **Check that anyone can pull the images,** once the `release` workflow passes: verify one, as
+   below, on a machine that is not signed in to `ghcr.io`.
 
 ## Verifying an image
 
