@@ -15,7 +15,7 @@
 #   AIKUORA_PLATFORM_PORT                  the host port of the platform
 #   AIKUORA_ISSUER_PORT                    the host port of the issuer
 #   AIKUORA_EGRESS_CONNECTORS              optional: a JSON object of connectors to base URLs, as
-#                                          `{"crm": "http://standin:8080/crm"}`; a server on this
+#                                          `{"crm": "http://standin:8080"}`; a server on this
 #                                          machine is at `http://host.docker.internal:<port>`
 #   AIKUORA_EGRESS_MODEL_PROVIDERS         optional: a JSON object of model provider kinds to base
 #                                          URLs; the test model when unset, and each kind's

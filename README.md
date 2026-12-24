@@ -151,6 +151,8 @@ shared checks, with jsonschema, [`tools/model`](tools/model/README.md) is the te
 provider the tests script and the local run answers every model call with, never deployed
 elsewhere, and [`tools/keys`](tools/keys/README.md) makes an installation's keys, its authority and a
 certificate for each server's name, once per installation.
+[`tools/standin`](tools/standin/README.md) is the stand-in for a connector's external system, which
+keeps what it is sent in memory and answers it back, never deployed either.
 
 ## Documentation
 
