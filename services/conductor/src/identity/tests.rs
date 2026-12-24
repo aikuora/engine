@@ -8,7 +8,7 @@
 //! client's: a project admin signs in for a governance token in `clients` and `sign_in`, has acts
 //! performed in `acts` and `client_acts`, and calls from a client's own origin in `cross_origin`.
 //! A team project's admins sign in at the team issuer, which the fake plays too, in `team` and
-//! `team_tokens`. Every answer conductor gives is checked against its contract. Each attack the
+//! `team_tokens`, and are its apps' end users at that same issuer in `team_apps`. Every answer conductor gives is checked against its contract. Each attack the
 //! security zones name has its own test, named as the attack, in `tokens`, `sign_in`, `acts`,
 //! `exchange`, `end_users`, `apps`, `clients`, `client_acts`, `cross_origin`, `team` and
 //! `team_tokens`, and in governance's, credentials' and the record's tests, which use this harness
@@ -25,6 +25,7 @@ pub mod governed;
 pub mod modelled;
 mod sign_in;
 pub mod team;
+mod team_apps;
 mod team_tokens;
 mod tokens;
 pub mod vault;

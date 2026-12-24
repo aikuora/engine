@@ -1,7 +1,7 @@
 //! `issuer`: the test issuer, as a program. It serves the provider on `ISSUER_PROVIDER_ADDRESS` and
 //! the control port on `ISSUER_CONTROL_ADDRESS`, as the issuer `ISSUER_URL`, for the engine whose
-//! client id is `ISSUER_CLIENT_ID` and whose public key is in the file `ISSUER_ENGINE_KEY_FILE`;
-//! it prints where it listens, then `ready`, and serves until stopped.
+//! client id is `ISSUER_CLIENT_ID` and whose public key is in the file `ISSUER_ENGINE_KEY_FILE`,
+//! signing in `ISSUER_DEFAULT_PERSON`, when set, for a request that names no one; it prints where it listens, then `ready`, and serves until stopped.
 
 use std::io::Write as _;
 use std::sync::Arc;
@@ -15,6 +15,7 @@ const CONTROL: (&str, &str) = ("ISSUER_CONTROL_ADDRESS", "0.0.0.0:8081");
 const URL: &str = "ISSUER_URL";
 const CLIENT_ID: &str = "ISSUER_CLIENT_ID";
 const ENGINE_KEY_FILE: &str = "ISSUER_ENGINE_KEY_FILE";
+const DEFAULT_PERSON: &str = "ISSUER_DEFAULT_PERSON";
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -36,6 +37,10 @@ fn settings() -> anyhow::Result<Settings> {
         issuer: required(URL)?,
         client_id: required(CLIENT_ID)?,
         engine_key,
+        // Set to nothing, as Compose sets a variable no one gave, it names no one.
+        default_person: std::env::var(DEFAULT_PERSON)
+            .ok()
+            .filter(|subject| !subject.is_empty()),
     })
 }
 
