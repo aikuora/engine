@@ -8,7 +8,7 @@
 // notes. It fails when an image lacks a processor or a label.
 import { constants, copyFileSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { ARCHITECTURES, IMAGES, type Image, labels, REGISTRY } from "./images.ts";
+import { ARCHITECTURES, IMAGES, type Image, labels, packageName, REGISTRY } from "./images.ts";
 import { type Built, Layout, readBuilt } from "./layout.ts";
 import { notes } from "./notes.ts";
 
@@ -59,7 +59,7 @@ export function assemble(version: string, revision: string, builds: string, rele
       checked(join(builds, architecture, image.name), architecture, marks),
     );
     return {
-      image: REGISTRY + image.name,
+      image: REGISTRY + packageName(image),
       digest: layout.add(image.name, built, marks),
       platforms: architectures.map((architecture) => `linux/${architecture}`),
       localUseOnly: image.localUseOnly,

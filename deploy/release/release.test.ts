@@ -25,6 +25,16 @@ const ROOT = resolve(import.meta.dirname, "../..");
 const VERSION = "0.1.0";
 const REVISION = "5222867";
 const LOCAL = ["issuer", "keys", "model", "standin"];
+const NAMES: Record<string, string> = {
+  conductor: "ghcr.io/aikuora/engine-conductor",
+  vault: "ghcr.io/aikuora/engine-vault",
+  egress: "ghcr.io/aikuora/engine-egress",
+  sandbox: "ghcr.io/aikuora/engine-sandbox",
+  model: "ghcr.io/aikuora/engine-dev-model",
+  issuer: "ghcr.io/aikuora/engine-dev-issuer",
+  keys: "ghcr.io/aikuora/engine-dev-keys",
+  standin: "ghcr.io/aikuora/engine-dev-standin",
+};
 const WORKFLOW = "aikuora/engine/.github/workflows/release.yml@refs/tags/engine-v0.1.0";
 
 const scratch = mkdtempSync(join(tmpdir(), "aikuora-release-test-"));
@@ -85,7 +95,7 @@ test("images.json names each image by the digest its index has, for both process
   assert.equal(manifests.length, IMAGES.length);
   for (const { digest, annotations } of manifests) {
     const name = annotations?.["org.opencontainers.image.ref.name"] ?? "";
-    assert.equal(published.images[name]?.image, `ghcr.io/aikuora/engine-${name}`);
+    assert.equal(published.images[name]?.image, NAMES[name]);
     assert.equal(published.images[name]?.digest, digest);
     const hash = digest.replace("sha256:", "");
     const bytes = readFileSync(join(release, "images/blobs/sha256", hash));
@@ -99,17 +109,22 @@ test("images.json names each image by the digest its index has, for both process
   }
 });
 
-test("the four images for local use only say so on themselves, in images.json and in the notes", () => {
+test("the four images for local use only say so on themselves, in images.json, in the notes and by name", () => {
   const marked = IMAGES.filter((image) => labels(image, "", "")[LOCAL_USE_LABEL] === "true");
   assert.deepEqual(marked.map(({ name }) => name).toSorted(), LOCAL);
+  for (const image of IMAGES) {
+    const title = labels(image, "", "")["org.opencontainers.image.title"];
+    assert.equal(`ghcr.io/aikuora/${title}`, NAMES[image.name]);
+  }
   const listed = Object.entries(published.images).filter(([, { localUseOnly }]) => localUseOnly);
   assert.deepEqual(listed.map(([name]) => name).toSorted(), LOCAL);
   const [before = "", local = ""] = readFileSync(join(release, "notes.md"), "utf8").split(
     "### For local use only",
   );
   for (const [name, { digest }] of Object.entries(published.images)) {
-    assert.equal(local.includes(digest), LOCAL.includes(name), name);
-    assert.equal(before.includes(digest), !LOCAL.includes(name), name);
+    const row = `| \`${NAMES[name]}\` | \`${digest}\` |`;
+    assert.equal(local.includes(row), LOCAL.includes(name), name);
+    assert.equal(before.includes(row), !LOCAL.includes(name), name);
   }
 });
 
@@ -128,16 +143,15 @@ test("the files are the public contracts, the Compose file and images.json", () 
 test("an image of another processor, version or commit, or a missing one, stops the release", () => {
   const image = IMAGES.find(({ name }) => name === "model");
   assert.ok(image);
+  const marks = labels(image, VERSION, REVISION);
+  const unmarked = Object.fromEntries(
+    Object.entries(marks).filter(([label]) => label !== LOCAL_USE_LABEL),
+  );
   const wrong: [string, string, Record<string, string>, RegExp][] = [
-    ["processor", "amd64", labels(image, VERSION, REVISION), /not linux\/arm64/],
+    ["processor", "amd64", marks, /not linux\/arm64/],
     ["version", "arm64", labels(image, "0.0.9", REVISION), /image\.version/],
     ["commit", "arm64", labels(image, VERSION, "5a28c87"), /image\.revision/],
-    [
-      "mark",
-      "arm64",
-      labels({ ...image, localUseOnly: false }, VERSION, REVISION),
-      /local-use-only/,
-    ],
+    ["mark", "arm64", unmarked, /local-use-only/],
   ];
   for (const [name, architecture, marks, expected] of wrong) {
     const folder = builds(name);
@@ -164,7 +178,7 @@ const command = basename(process.argv[1]);
 appendFileSync(${JSON.stringify(calls)}, [command, ...args].join(" ") + "\\n");
 if (command === "skopeo" && args[0] === "inspect") {
   const layout = ${JSON.stringify(join(from, "images"))};
-  const name = args.at(-1).match(/engine-([a-z]+):/)[1];
+  const name = args.at(-1).match(/engine-(?:dev-)?([a-z]+):/)[1];
   const { manifests } = JSON.parse(readFileSync(layout + "/index.json", "utf8"));
   const { digest } = manifests.find((it) => Object.values(it.annotations).includes(name));
   process.stdout.write(readFileSync(layout + "/blobs/sha256/" + digest.slice(7)));
