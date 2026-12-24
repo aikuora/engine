@@ -154,6 +154,14 @@ export class Stack {
     }
   }
 
+  /** How many certificate authorities the system of `service`'s container trusts: those of the
+   * folder every program of the engine looks for them in. */
+  async publicAuthorities(service: string): Promise<number> {
+    const copied = ["cp", `${this.container(service)}:/etc/ssl`, "-"];
+    const { stdout } = await run("docker", copied, { maxBuffer: OUTPUT_BYTES });
+    return stdout.split("-----BEGIN CERTIFICATE-----").length - 1;
+  }
+
   /** `service`'s address on the stack's network `network`. */
   async address(service: string, network: string): Promise<string> {
     const format = `{{(index .NetworkSettings.Networks "${this.name}_${network}").IPAddress}}`;

@@ -5,3 +5,23 @@
 overrides:
   tar: 8.1.7
   minimatch: 11.0.12
+  # What the toolchain asks for and compiling a bundle never loads, left out of the image: other
+  # versions and engines of ComponentizeJS, and what jco's own commands bundle, type and optimize
+  # with. One that a new version of the toolchain starts to import fails the image's build, which
+  # compiles `proof/project.js`.
+  '@bytecodealliance/componentize-js>es-module-lexer': '-'
+  '@bytecodealliance/jco>@bytecodealliance/componentize-js': '-'
+  '@bytecodealliance/jco>@bytecodealliance/componentize-js-0-19-3': '-'
+  '@bytecodealliance/jco>@bytecodealliance/jco-std': '-'
+  '@bytecodealliance/jco>@bytecodealliance/preview3-shim': '-'
+  '@bytecodealliance/jco>binaryen': '-'
+  '@bytecodealliance/jco>commander': '-'
+  '@bytecodealliance/jco>componentize-qjs': '-'
+  '@bytecodealliance/jco>mkdirp': '-'
+  '@bytecodealliance/jco>regexpu-core': '-'
+  '@bytecodealliance/jco>rolldown': '-'
+  '@bytecodealliance/jco>typescript': '-'
+  '@bytecodealliance/jco>typescript-compiler-api': '-'
+  '@bytecodealliance/jco>unenv': '-'
+  '@bytecodealliance/jco-transpile>@bytecodealliance/preview3-shim': '-'
+  '@bytecodealliance/jco-transpile>binaryen': '-'

@@ -71,7 +71,7 @@ services:
       - "127.0.0.1:${AIKUORA_ISSUER_PORT:-}:8080"
       - "127.0.0.1::8081"
     healthcheck:
-      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080"]
+      test: ["CMD", "listening", "8080"]
       interval: 1s
       retries: 60
 
@@ -89,7 +89,7 @@ services:
     ports:
       - "127.0.0.1::8081"
     healthcheck:
-      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8081"]
+      test: ["CMD", "listening", "8081"]
       interval: 1s
       retries: 60
 

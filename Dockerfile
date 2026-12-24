@@ -5,7 +5,8 @@
 # installation's authority.
 # The local run's test model provider, `model`, its test issuer, `issuer`, and the tool that makes
 # an installation's keys, `keys`, have stages of their own that no unit's image builds.
-# So has the stand-in for a connector's external system, `standin`.
+# So has the stand-in for a connector's external system, `standin`, and `listening`, which every
+# image but the key maker's and sandbox's holds for its health check.
 # Every worktree shares the machine's one BuildKit, so the cargo target cache is named by the build
 # argument AIKUORA_CARGO_TARGET, which Compose sets per worktree: a build never reuses artifacts another
 # worktree compiled from other sources. The registry cache, which holds only downloaded crates, stays
@@ -24,10 +25,33 @@ RUN --mount=type=cache,id=engine-cargo-registry,target=/usr/local/cargo/registry
     && cp target/release/conductor target/release/vault target/release/egress \
       target/release/sandbox /out/
 
-# Every unit runs as an unprivileged user with nothing but its binary, and what it reaches with.
-FROM debian:trixie-slim AS runtime
-RUN useradd --system --uid 10001 --no-create-home aikuora
-USER aikuora
+# What tells whether a program answers on its ports, for the health checks, since the images have no
+# shell to ask with: built in a cargo build of its own.
+FROM source AS listening-build
+ARG AIKUORA_CARGO_TARGET=engine-cargo-target
+RUN --mount=type=cache,id=engine-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=${AIKUORA_CARGO_TARGET},target=/src/target,sharing=locked \
+    cargo build --release --locked -p listening \
+    && mkdir -p /out \
+    && cp target/release/listening /out/
+
+# Debian 13's C library, and no shell, package manager or other program an intruder could use. Its
+# tag moves with Debian's updates, so it is fixed by its digest, the one that joins every
+# processor's image.
+FROM gcr.io/distroless/cc-debian13@sha256:d3060f1f46d2e4b2e11b5dfc1244df4402ec9f3e3cc2ecca5eae6bd1ee76890a AS distroless
+
+# It brings the public certificate authorities, emptied here: the PostgreSQL client of conductor and
+# vault trusts the system's beside the installation's own, so with them a certificate a public
+# authority signed would pass for the database's.
+FROM distroless AS minimal
+COPY <<EOF /etc/ssl/certs/ca-certificates.crt
+EOF
+
+# Every unit but sandbox runs as an unprivileged user, with nothing but its binary, `listening` and
+# what it reaches with.
+FROM minimal AS runtime
+COPY --from=listening-build /out/listening /usr/local/bin/listening
+USER 10001:10001
 
 FROM runtime AS conductor
 COPY --from=build /out/conductor /usr/local/bin/conductor
@@ -39,14 +63,10 @@ COPY --from=build /out/vault /usr/local/bin/vault
 ENTRYPOINT ["vault"]
 CMD ["serve"]
 
-# egress reaches model providers over TLS, verified against the system's certificate authorities, so
+# egress reaches model providers over TLS, verified against the public certificate authorities, so
 # its image alone carries them.
 FROM runtime AS egress
-USER root
-RUN apt-get update \
-    && apt-get install --yes --no-install-recommends ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
-USER aikuora
+COPY --from=distroless /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /out/egress /usr/local/bin/egress
 ENTRYPOINT ["egress"]
 
@@ -111,7 +131,7 @@ RUN --mount=type=cache,id=engine-cargo-registry,target=/usr/local/cargo/registry
     && mkdir -p /out \
     && cp target/release/keys /out/
 
-FROM debian:trixie-slim AS keys
+FROM minimal AS keys
 COPY --from=keys-build /out/keys /usr/local/bin/keys
 ENTRYPOINT ["keys", "/keys"]
 
@@ -125,6 +145,14 @@ COPY services/sandbox/compiler/package.json services/sandbox/compiler/pnpm-lock.
     services/sandbox/compiler/pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile --prod
 COPY services/sandbox/compiler/compile.mjs ./
+# ComponentizeJS brings an engine for each way to compile, and a build uses the plain one.
+RUN cd node_modules/@bytecodealliance/componentize-js/lib \
+    && rm -r nightmonkey starlingmonkey_embedding.debug.wasm starlingmonkey_embedding_nightmonkey.wasm \
+      starlingmonkey_embedding_weval.wasm starlingmonkey_ics.wevalcache
+# What is left must compile a bundle, or the image is not built.
+COPY contracts/external/tool.wit services/sandbox/compiler/proof/project.js /proof/
+RUN cd /proof && node /src/services/sandbox/compiler/compile.mjs /proof/tool.wit /proof \
+    && test -s project.wasm
 
 # The main process runs as root, with only the capabilities Compose leaves it, and starts each
 # project's process under a user of its own, to whom it gives the project's folder of kept compiled
@@ -132,7 +160,14 @@ COPY services/sandbox/compiler/compile.mjs ./
 # engine. Both folders live as long as the container, since the key that tags kept components is
 # drawn anew at each start; only root lists them, and only root reaches `keys`, where sandbox's key
 # to conductor is mounted.
-FROM node:26.15.0-trixie-slim AS sandbox
+# It is Debian with Node alone, without npm. It keeps Debian's shell, which kills whatever a build
+# leaves running.
+FROM debian:trixie-slim AS sandbox
+COPY --from=compiler /usr/local/bin/node /usr/local/bin/node
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends libatomic1 libstdc++6 \
+    && rm -rf /var/lib/apt/lists/* \
+    && node --version
 RUN install --directory --mode 0711 /var/lib/aikuora/compiled /var/lib/aikuora/homes \
     && install --directory --mode 0700 /var/lib/aikuora/keys
 COPY --from=compiler /src /opt/aikuora
