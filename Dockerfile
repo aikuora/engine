@@ -5,6 +5,7 @@
 # installation's authority.
 # The local run's test model provider, `model`, its test issuer, `issuer`, and the tool that makes
 # an installation's keys, `keys`, have stages of their own that no unit's image builds.
+# So has the stand-in for a connector's external system, `standin`.
 # Every worktree shares the machine's one BuildKit, so the cargo target cache is named by the build
 # argument AIKUORA_CARGO_TARGET, which Compose sets per worktree: a build never reuses artifacts another
 # worktree compiled from other sources. The registry cache, which holds only downloaded crates, stays
@@ -82,10 +83,26 @@ COPY --from=issuer-build /out/issuer /usr/local/bin/issuer
 EXPOSE 8080 8081
 ENTRYPOINT ["issuer"]
 
+# The stand-in for a connector's external system, for a run on one machine only: built in a cargo
+# build of its own, so it shares no features with a unit, and copied into no unit's image.
+FROM source AS standin-build
+ARG AIKUORA_CARGO_TARGET=engine-cargo-target
+RUN --mount=type=cache,id=engine-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=${AIKUORA_CARGO_TARGET},target=/src/target,sharing=locked \
+    cargo build --release --locked -p standin \
+    && mkdir -p /out \
+    && cp target/release/standin /out/
+
+# Its provider port and its control port.
+FROM runtime AS standin
+COPY --from=standin-build /out/standin /usr/local/bin/standin
+EXPOSE 8080 8081
+ENTRYPOINT ["standin"]
+
 # The tool that makes an installation's keys (the service keys, the key of platform tokens, the
 # authority, its servers' certificates, conductor's request keys and the engine's own key), for a
-# run on one machine only: built in a cargo build of its own, and copied into no unit's image. It writes into the folder mounted at `/keys`, as the user who runs
-# it.
+# run on one machine only: built in a cargo build of its own, and copied into no unit's image. It
+# writes into the folder mounted at `/keys`, as the user who runs it.
 FROM source AS keys-build
 ARG AIKUORA_CARGO_TARGET=engine-cargo-target
 RUN --mount=type=cache,id=engine-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
