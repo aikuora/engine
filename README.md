@@ -85,11 +85,13 @@ so a project's tools run once the deploy API says its version runs.
 
 Every model call of the local run reaches the test model provider, `egress` sending both kinds,
 `anthropic` and `openai`, to it over plain HTTP on the Compose network; with nothing scripted, it
-answers from the last message, so `add a note <text>` asks for `add_note` and `list my notes` for
-`list_notes`. `moon run local:ports` prints its control port as `model`, where a test scripts its
-answers ([`tools/model`](tools/model/README.md)). To talk to a real provider instead, start the run
-with the override set to nothing, so `egress` reaches each kind's official address over TLS, and
-enter the provider's real key through a governance client:
+answers the last message by fixed rules over the agent's tools: `/<tool> {json}` or a message that
+names a tool asks for it, `add a note <text>` asks for `add_note` and `list my notes` for
+`list_notes`, and anything else is answered with what it can call. `moon run local:ports` prints its
+control port as `model`, where a test scripts its answers ([`tools/model`](tools/model/README.md)).
+To talk to a real provider instead, start the run with the override set to nothing, so `egress`
+reaches each kind's official address over TLS, and enter the provider's real key through a
+governance client:
 
 ```sh
 AIKUORA_EGRESS_MODEL_PROVIDERS= moon run local:up

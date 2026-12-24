@@ -12,6 +12,7 @@ use tokio::net::TcpListener;
 
 use crate::dialect::{self, Dialect, Frame};
 use crate::script::{Answer, Models, Next, Received, Taken};
+use crate::unscripted;
 
 /// The longest head a request may have.
 const MAX_HEAD: usize = 64 * 1024;
@@ -46,7 +47,7 @@ async fn answer<S: AsyncRead + AsyncWrite + Unpin>(stream: S, models: &Models) -
     let taken = match models.receive(&model, request) {
         Next::Taken(taken) => *taken,
         Next::Unscripted => Taken {
-            answer: dialect::unscripted(dialect, &body),
+            answer: unscripted::answer(&dialect::asked(dialect, &body)),
             release: None,
         },
         Next::Waits(waiting) => {

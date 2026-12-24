@@ -1,13 +1,14 @@
 //! The two dialects the provider speaks, as rig 0.47.2 reads them: which one a request is in and
 //! which model it names, an answer written as that API streams it, one event per piece, its
-//! failures, and the answer a request gets when nothing is scripted.
+//! failures, and what a request with nothing scripted is answered from.
 
 mod anthropic;
 mod responses;
 
 use serde_json::{Value, json};
 
-use crate::script::{Answer, Choice, Fail};
+use crate::script::{Answer, Fail};
+use crate::unscripted::{Asked, Tool};
 
 /// The API a request is in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,47 +78,34 @@ pub fn failure(dialect: Dialect, fail: Fail) -> (u16, Value) {
     }
 }
 
-/// The answer of a request with nothing scripted, from what it last says: `add a note <text>`
-/// chooses `add_note` with that text, `list my notes` chooses `list_notes`, a tool's result is
-/// answered with that result's text, and anything else with `ok`.
+/// What `request`, in `dialect`, is answered from when nothing is scripted.
 #[must_use]
-pub fn unscripted(dialect: Dialect, request: &Value) -> Answer {
-    let last = match dialect {
-        Dialect::Messages => anthropic::last(request),
-        Dialect::Responses => responses::last(request),
-    };
-    let choose = |tool: &str, input: Value| Answer {
-        choices: vec![Choice {
-            tool: tool.to_owned(),
-            input,
-        }],
-        ..Answer::default()
-    };
-    let say = |text: String| Answer {
-        text: vec![text],
-        ..Answer::default()
-    };
-    match last {
-        Some(Said::Asked(text)) => {
-            let text = text.trim();
-            if let Some(note) = text.strip_prefix("add a note ") {
-                choose("add_note", json!({ "text": note }))
-            } else if text == "list my notes" {
-                choose("list_notes", json!({}))
-            } else {
-                say("ok".to_owned())
-            }
-        }
-        Some(Said::Result(text)) => say(text),
-        None => say("ok".to_owned()),
+pub fn asked(dialect: Dialect, request: &Value) -> Asked {
+    match dialect {
+        Dialect::Messages => Asked {
+            said: anthropic::last(request),
+            tools: tools(request, "input_schema"),
+            kind: "anthropic",
+        },
+        Dialect::Responses => Asked {
+            said: responses::last(request),
+            tools: tools(request, "parameters"),
+            kind: "openai",
+        },
     }
 }
 
-/// What a request last says: the person's text, or a tool's result as text.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Said {
-    Asked(String),
-    Result(String),
+/// The tools `request` lists, the JSON Schema of each one's input under `schema`.
+fn tools(request: &Value, schema: &str) -> Vec<Tool> {
+    let listed = request["tools"].as_array().into_iter().flatten();
+    listed
+        .filter_map(|tool| {
+            Some(Tool {
+                name: tool["name"].as_str()?.to_owned(),
+                schema: tool[schema].clone(),
+            })
+        })
+        .collect()
 }
 
 /// The text of a part of a message, whichever way the dialect writes it: a string as it is, the
@@ -218,6 +206,10 @@ mod tests {
             .map(|choice| (choice.tool.as_str(), &choice.input))
     }
 
+    fn unscripted(dialect: Dialect, request: &Value) -> Answer {
+        crate::unscripted::answer(&asked(dialect, request))
+    }
+
     #[test]
     fn with_nothing_scripted_the_last_message_decides_the_answer() {
         let anthropic =
@@ -244,6 +236,45 @@ mod tests {
         let output =
             json!({"input": [{"type": "function_call_output", "call_id": "c", "output": "done"}]});
         assert_eq!(unscripted(Dialect::Responses, &output).text, ["done"]);
-        assert_eq!(unscripted(Dialect::Responses, &json!({})).text, ["ok"]);
+        let nothing = unscripted(Dialect::Responses, &json!({}));
+        assert!(nothing.text[0].contains("test model"));
+    }
+
+    /// Each dialect lists its tools in its own shape, and its real key is of its own kind.
+    #[test]
+    fn a_tool_never_seen_is_called_with_the_schema_its_dialect_gives() {
+        let schema = json!({"type": "object", "properties": {"spot": {"type": "string"}}});
+        for (dialect, kind, mut request) in [
+            (
+                Dialect::Messages,
+                "anthropic",
+                json!({"tools": [{"name": "polish_lamp", "input_schema": schema}]}),
+            ),
+            (
+                Dialect::Responses,
+                "openai",
+                json!({"tools": [
+                    {"type": "function", "name": "polish_lamp", "parameters": schema, "strict": false}
+                ]}),
+            ),
+        ] {
+            let said = |text: &str| json!([{"role": "user", "content": text}]);
+            let list = match dialect {
+                Dialect::Messages => "messages",
+                Dialect::Responses => "input",
+            };
+            request[list] = said("polish lamp in the hall");
+            assert_eq!(
+                chose(&unscripted(dialect, &request)),
+                Some(("polish_lamp", &json!({"spot": "in the hall"})))
+            );
+            request[list] = said("hello");
+            let help = unscripted(dialect, &request).text.concat();
+            assert!(help.contains(r#"/polish_lamp {"spot":"text"}"#), "{help}");
+            assert!(
+                help.ends_with(&format!("aikuora keys set {kind}")),
+                "{help}"
+            );
+        }
     }
 }

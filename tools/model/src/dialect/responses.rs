@@ -4,8 +4,9 @@
 
 use serde_json::{Value, json};
 
-use super::{Chosen, Frame, Said, named, present, text_of};
+use super::{Chosen, Frame, named, present, text_of};
 use crate::script::{Answer, Fail};
+use crate::unscripted::Said;
 
 /// `answer` as Responses events: a reasoning item whose summary streams one delta per piece, a
 /// message item whose text streams one delta per piece, a function call item per choice, each
