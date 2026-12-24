@@ -1,10 +1,13 @@
-//! An installation's trust, made once: its authority, a certificate for each server's name that
-//! authority signed, the Ed25519 key `conductor` signs requests with, and the engine's own Ed25519
-//! key, which signs its client assertions at the team issuer. The authority's private key is never
-//! written, so once the servers' certificates are signed it can sign no other.
+//! An installation's keys, made once: the key of each pair of units that call each other, the key
+//! `conductor` signs platform tokens with, and the installation's trust, which is its authority, a
+//! certificate for each server's name that authority signed, the Ed25519 key `conductor` signs
+//! requests with, and the engine's own Ed25519 key, which signs its client assertions at the team
+//! issuer. The authority's private key is never written, so once the servers' certificates are
+//! signed it can sign no other.
 
+use std::fmt::Write as _;
 use std::fs;
-use std::io::Write as _;
+use std::io::{Read as _, Write as _};
 use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -16,9 +19,23 @@ use rcgen::{
     KeyUsagePurpose, PKCS_ECDSA_P256_SHA256, PKCS_ED25519, PublicKeyData as _, date_time_ymd,
 };
 
+/// The service key of each pair of a calling and a called unit: `conductor`'s and `egress`'s to
+/// `vault`, `egress`'s to `conductor`'s record, `conductor`'s to `egress`'s outbound requests, and
+/// `sandbox`'s to `conductor`'s work API, the root of every project's own key.
+pub const SERVICE_KEY_FILES: [&str; 5] = [
+    "conductor-key",
+    "egress-key",
+    "record-key",
+    "outbound-key",
+    "sandbox-key",
+];
+/// The key `conductor` signs platform tokens with, as `AIKUORA_CONDUCTOR_TOKEN_KEYS_FILE` holds it.
+pub const TOKEN_KEYS_FILE: &str = "token-keys";
+/// The folder of the installation's trust, inside the installation's own.
+pub const TRUST_FOLDER: &str = "keys";
 /// The servers of an installation, each certified for its own name on the network alone.
 pub const SERVERS: [&str; 5] = ["conductor", "egress", "vault", "postgres", "openbao"];
-/// The authority's file, written last, so a folder that holds it holds the whole set.
+/// The authority's file, written last, so a trust folder that holds it holds the whole set.
 pub const AUTHORITY_FILE: &str = "ca.pem";
 /// `conductor`'s request key, as a line of `AIKUORA_CONDUCTOR_TOKEN_KEYS_FILE`'s form.
 pub const REQUEST_KEYS_FILE: &str = "request-keys";
@@ -48,6 +65,10 @@ const PKCS8_V1: [u8; 16] = {
     start
 };
 const ED25519_SEED_BYTES: usize = 32;
+const SERVICE_KEY_BYTES: usize = 32;
+/// The operating system's random source, read directly because the crate that makes the other keys
+/// gives no random bytes.
+const RANDOM_SOURCE: &str = "/dev/urandom";
 const SECONDS_PER_DAY: u64 = 86_400;
 
 #[derive(Debug, thiserror::Error)]
@@ -149,13 +170,52 @@ pub fn ed25519_key() -> Result<Ed25519Key, KeysError> {
     })
 }
 
-/// Writes a new set into `folder` unless it already holds one, and the engine's own key into a set
-/// made before there was one: whether it wrote anything.
+/// Writes every key of an installation that `folder` does not hold yet, and never replaces one it
+/// holds: whether it wrote anything.
 ///
 /// # Errors
 ///
-/// When a key or a certificate cannot be made, or a file cannot be written.
+/// When a key or a certificate cannot be made, or a file cannot be read or written.
 pub fn write(folder: &Path) -> Result<bool, KeysError> {
+    fs::create_dir_all(folder)?;
+    let mut wrote = false;
+    for name in SERVICE_KEY_FILES {
+        wrote |= written_once(&folder.join(name), service_key)?;
+    }
+    wrote |= written_once(&folder.join(TOKEN_KEYS_FILE), || {
+        Ok(format!("{}\n", ed25519_key()?.private))
+    })?;
+    wrote |= trust(&folder.join(TRUST_FOLDER))?;
+    Ok(wrote)
+}
+
+/// A new service key: random bytes in hexadecimal, with no line break.
+fn service_key() -> Result<String, KeysError> {
+    let mut bytes = [0; SERVICE_KEY_BYTES];
+    fs::File::open(RANDOM_SOURCE)?.read_exact(&mut bytes)?;
+    Ok(bytes.iter().fold(String::new(), |mut hex, byte| {
+        // Writing to a `String` cannot fail.
+        let _written = write!(hex, "{byte:02x}");
+        hex
+    }))
+}
+
+/// What `make` makes, in `path`, unless it already holds something: whether it wrote it. An empty
+/// file is what a stopped run left, and no key.
+fn written_once(
+    path: &Path,
+    make: impl FnOnce() -> Result<String, KeysError>,
+) -> Result<bool, KeysError> {
+    if fs::metadata(path).is_ok_and(|file| file.len() > 0) {
+        return Ok(false);
+    }
+    written(path, &make()?)?;
+    Ok(true)
+}
+
+/// Writes a new trust into `folder` unless it already holds one, and the engine's own key into a
+/// trust made before there was one: whether it wrote anything.
+fn trust(folder: &Path) -> Result<bool, KeysError> {
     if folder.join(AUTHORITY_FILE).exists() {
         if folder.join(ENGINE_KEY_FILE).exists() {
             return Ok(false);

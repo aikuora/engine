@@ -1,0 +1,563 @@
+# The engine on one machine from published images alone, for a builder's own project: this file
+# builds nothing and reads no file of the repository, so it runs from any folder. It needs Compose
+# 2.23.1 or later, for the inline `configs`. Every address it publishes is this machine's alone,
+# and its issuer, model provider and stand-in system are for local use only.
+#
+# Whoever runs it names a Compose project, creates the folder AIKUORA_SECRETS_DIR, and sets, for
+# every command below:
+#
+#   AIKUORA_IMAGE_<NAME>                   the image of each engine program: CONDUCTOR, VAULT,
+#                                          EGRESS, SANDBOX, MODEL, ISSUER, KEYS and STANDIN
+#   AIKUORA_SECRETS_DIR                    the absolute path of the folder the keys are kept in,
+#                                          which the Docker engine must share: some that run in a
+#                                          virtual machine share only the home folder
+#   AIKUORA_KEYS_USER                      the user, `<uid>:<gid>`, the keys' files belong to
+#   AIKUORA_PLATFORM_PORT                  the host port of the platform
+#   AIKUORA_ISSUER_PORT                    the host port of the issuer
+#   AIKUORA_EGRESS_CONNECTORS              optional: a JSON object of connectors to base URLs, as
+#                                          `{"crm": "http://standin:8080/crm"}`; a server on this
+#                                          machine is at `http://host.docker.internal:<port>`
+#   AIKUORA_EGRESS_MODEL_PROVIDERS         optional: a JSON object of model provider kinds to base
+#                                          URLs; the test model when unset, and each kind's
+#                                          official address when set to nothing
+#   AIKUORA_CONDUCTOR_GOVERNANCE_CLIENTS   optional: the governance clients, as a JSON list
+#
+# `docker compose run --rm keys` makes the keys the folder does not hold yet; then `docker compose
+# up` starts everything, and `conductor-install` prints the operator's credential at the first
+# start, the only time it is shown. Docker picks the host ports of the control ports of the issuer,
+# the model and the stand-in, which `docker compose port <service> 8081` prints. `docker compose
+# stop` and `down` keep the data; only `down --volumes` deletes it.
+#
+# Its protections are the repository's own Compose file's: each service mounts only the secrets it
+# reads and is only on the networks of the peers it reaches, internal ones with no way out; only
+# `egress` is also on `default`; and the units reach each other, PostgreSQL and OpenBao only over
+# TLS 1.3, each trusting only the installation's authority. PostgreSQL's port is not published.
+
+services:
+  # Makes every key of the installation, before anything starts. In a profile of its own, so `up`
+  # never starts it.
+  keys:
+    image: ${AIKUORA_IMAGE_KEYS:?the image of the key maker}
+    profiles: [keys]
+    user: ${AIKUORA_KEYS_USER:-}
+    network_mode: none
+    volumes:
+      - ${AIKUORA_SECRETS_DIR:?the folder of the installation's keys}:/keys
+
+  # It serves TLS 1.3 alone with its certificate, and lets a network connection in only over TLS
+  # (`pg_hba.conf` below). It checks that its key is its own user's and readable by no other, so
+  # the entrypoint copies it so before PostgreSQL starts.
+  postgres:
+    image: postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    entrypoint:
+      - /bin/sh
+      - -c
+      - install -o postgres -g postgres -m 0600 /run/secrets/postgres-tls-key /var/lib/postgresql/server.key && exec docker-entrypoint.sh "$$@"
+      - --
+    command:
+      - postgres
+      - -c
+      - ssl=on
+      - -c
+      - ssl_cert_file=/run/secrets/postgres-tls-cert
+      - -c
+      - ssl_key_file=/var/lib/postgresql/server.key
+      - -c
+      - ssl_min_protocol_version=TLSv1.3
+      - -c
+      - hba_file=/etc/aikuora/pg_hba.conf
+    environment:
+      # Reachable only from the units' internal network; the units connect with their own roles.
+      POSTGRES_PASSWORD: postgres # betterleaks:allow -- the password of a database no port publishes
+    secrets: [postgres-tls-cert, postgres-tls-key]
+    configs:
+      - source: conductor-roles.sql
+        target: /docker-entrypoint-initdb.d/00-roles.sql
+      - source: vault-roles.sql
+        target: /docker-entrypoint-initdb.d/01-vault.sql
+      - source: pg_hba.conf
+        target: /etc/aikuora/pg_hba.conf
+    # Named, so the data outlives the container, as OpenBao's does, whose key opens it.
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    networks: [database]
+    healthcheck:
+      # Over TCP: the first start's temporary server, which prepares the roles, has only a socket.
+      test: ["CMD", "pg_isready", "-U", "postgres", "-h", "127.0.0.1"]
+      interval: 1s
+      retries: 60
+
+  conductor-migrate:
+    image: ${AIKUORA_IMAGE_CONDUCTOR:?the image of conductor}
+    command: ["migrate"]
+    environment:
+      AIKUORA_CONDUCTOR_MIGRATION_DATABASE_URL: postgres://aikuora_migrator:aikuora_migrator@postgres:5432/postgres?sslmode=verify-full&sslrootcert=/run/secrets/ca # betterleaks:allow -- the password of a database no port publishes
+    secrets: [ca]
+    networks: [database]
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
+
+  # Makes the operator's credential at first start and prints it, the only time it is shown.
+  conductor-install:
+    image: ${AIKUORA_IMAGE_CONDUCTOR:?the image of conductor}
+    command: ["install"]
+    environment:
+      AIKUORA_CONDUCTOR_DATABASE_URL: postgres://aikuora_conductor:aikuora_conductor@postgres:5432/postgres?sslmode=verify-full&sslrootcert=/run/secrets/ca # betterleaks:allow -- the password of a database no port publishes
+    secrets: [ca]
+    networks: [database]
+    depends_on:
+      conductor-migrate: { condition: service_completed_successfully }
+    restart: "no"
+
+  conductor:
+    image: ${AIKUORA_IMAGE_CONDUCTOR:?the image of conductor}
+    command: ["serve"]
+    environment:
+      AIKUORA_CONDUCTOR_DATABASE_URL: postgres://aikuora_conductor:aikuora_conductor@postgres:5432/postgres?sslmode=verify-full&sslrootcert=/run/secrets/ca # betterleaks:allow -- the password of a database no port publishes
+      AIKUORA_CONDUCTOR_VAULT_URL: https://vault:8080
+      AIKUORA_CONDUCTOR_VAULT_KEY_FILE: /run/secrets/conductor-key
+      # The only way to the OIDC providers a project's admins sign in through.
+      AIKUORA_CONDUCTOR_EGRESS_URL: https://egress:8080
+      AIKUORA_CONDUCTOR_EGRESS_KEY_FILE: /run/secrets/outbound-key
+      # The platform's origin as a browser reaches it: https, or http on this machine.
+      AIKUORA_CONDUCTOR_PUBLIC_URL: http://localhost:${AIKUORA_PLATFORM_PORT:?the host port of the platform}
+      # Only the operator of a platform on one machine lets a project trust an `http://localhost`
+      # issuer, such as this one, which signs in the project's team and its apps' users.
+      AIKUORA_CONDUCTOR_LOCAL_ISSUERS: "true"
+      AIKUORA_CONDUCTOR_TEAM_ISSUER: '{"issuer": "http://localhost:${AIKUORA_ISSUER_PORT:?the host port of the issuer}", "client_id": "aikuora"}'
+      # As given, and none when unset: a project admin then cannot sign in.
+      AIKUORA_CONDUCTOR_GOVERNANCE_CLIENTS: ${AIKUORA_CONDUCTOR_GOVERNANCE_CLIENTS:-}
+      AIKUORA_CONDUCTOR_TOKEN_KEYS_FILE: /run/secrets/token-keys
+      AIKUORA_CONDUCTOR_SANDBOX_KEY_FILE: /run/secrets/sandbox-key
+      AIKUORA_CONDUCTOR_RECORD_KEY_FILE: /run/secrets/record-key
+      # The internal listener serves TLS; vault and egress are trusted only for the authority's.
+      AIKUORA_CONDUCTOR_TLS_CERT_FILE: /run/secrets/conductor-tls-cert
+      AIKUORA_CONDUCTOR_TLS_KEY_FILE: /run/secrets/conductor-tls-key
+      AIKUORA_CONDUCTOR_CA_FILE: /run/secrets/ca
+      AIKUORA_CONDUCTOR_REQUEST_KEYS_FILE: /run/secrets/request-keys
+      AIKUORA_CONDUCTOR_ENGINE_KEY_FILE: /run/secrets/engine-key
+    # Its keys to vault, which stores each OIDC client secret it passes on sealed, and to egress;
+    # the keys it knows sandbox and egress by; the keys it signs platform tokens and requests with,
+    # and the engine's own key, which signs its client assertions at a team issuer, none of which
+    # another unit holds; and its internal listener's certificate.
+    secrets:
+      - conductor-key
+      - outbound-key
+      - sandbox-key
+      - record-key
+      - token-keys
+      - request-keys
+      - engine-key
+      - ca
+      - conductor-tls-cert
+      - conductor-tls-key
+    # `edge` publishes the platform listener: Docker publishes no port from an internal network.
+    networks: [edge, units, sandbox, database]
+    depends_on:
+      conductor-install: { condition: service_completed_successfully }
+      vault: { condition: service_healthy }
+    ports:
+      - "127.0.0.1:${AIKUORA_PLATFORM_PORT:?the host port of the platform}:8080"
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 4<>/dev/tcp/127.0.0.1/8081"]
+      interval: 1s
+      retries: 60
+
+  # OpenBao holds vault's master key in its Transit engine. It is a real server, sealed at every
+  # start until `openbao-init` unseals it, with its data and its audit log on volumes.
+  openbao:
+    image: quay.io/openbao/openbao:2.7.4@sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908
+    command: ["server"]
+    # Its certificate and key, and the authority its own health check trusts it for.
+    secrets: [ca, openbao-tls-cert, openbao-tls-key]
+    configs:
+      - source: openbao.hcl
+        target: /openbao/config/openbao.hcl
+    volumes:
+      - openbao-data:/openbao/file
+      - openbao-audit:/openbao/logs
+    networks: [openbao]
+    healthcheck:
+      # Healthy once it answers, sealed or not: `bao status` exits 1 only when it cannot ask.
+      test: ["CMD-SHELL", "bao status -address=https://127.0.0.1:8200 -tls-server-name=openbao -ca-cert=/run/secrets/ca >/dev/null 2>&1; [ $$? -ne 1 ]"]
+      interval: 1s
+      retries: 60
+
+  # Initializes, unseals and prepares OpenBao, and hands vault a fresh token; see its script. It
+  # runs as root to write its volumes, and is the only one to mount the unseal key.
+  openbao-init:
+    image: quay.io/openbao/openbao:2.7.4@sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908
+    user: root
+    entrypoint: ["/bin/sh", "/init/init.sh"]
+    environment:
+      BAO_ADDR: https://openbao:8200
+      BAO_CACERT: /run/secrets/ca
+    secrets: [ca]
+    configs:
+      - source: openbao-init.sh
+        target: /init/init.sh
+    volumes:
+      - openbao-unseal:/openbao/unseal
+      - openbao-token:/run/openbao
+    networks: [openbao]
+    depends_on:
+      openbao: { condition: service_healthy }
+    restart: "no"
+
+  vault-migrate:
+    image: ${AIKUORA_IMAGE_VAULT:?the image of vault}
+    command: ["migrate"]
+    environment:
+      AIKUORA_VAULT_MIGRATION_DATABASE_URL: postgres://aikuora_vault_migrator:aikuora_vault_migrator@postgres:5432/vault?sslmode=verify-full&sslrootcert=/run/secrets/ca # betterleaks:allow -- the password of a database no port publishes
+    secrets: [ca]
+    networks: [database]
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
+
+  vault:
+    image: ${AIKUORA_IMAGE_VAULT:?the image of vault}
+    command: ["serve"]
+    environment:
+      AIKUORA_VAULT_DATABASE_URL: postgres://aikuora_vault:aikuora_vault@postgres:5432/vault?sslmode=verify-full&sslrootcert=/run/secrets/ca # betterleaks:allow -- the password of a database no port publishes
+      AIKUORA_VAULT_OPENBAO_URL: https://openbao:8200
+      AIKUORA_VAULT_OPENBAO_TOKEN_FILE: /run/openbao/token
+      AIKUORA_VAULT_CONDUCTOR_KEY_FILE: /run/secrets/conductor-key
+      AIKUORA_VAULT_EGRESS_KEY_FILE: /run/secrets/egress-key
+      AIKUORA_VAULT_TLS_CERT_FILE: /run/secrets/vault-tls-cert
+      AIKUORA_VAULT_TLS_KEY_FILE: /run/secrets/vault-tls-key
+      # OpenBao and PostgreSQL are trusted only for the authority's certificates.
+      AIKUORA_VAULT_CA_FILE: /run/secrets/ca
+      AIKUORA_VAULT_REQUEST_KEYS_FILE: /run/secrets/request-public-keys
+    # Both callers' keys, to know each by its own, the public request keys every opening is checked
+    # with, the certificate it serves TLS with, and the authority.
+    secrets: [conductor-key, egress-key, request-public-keys, ca, vault-tls-cert, vault-tls-key]
+    volumes:
+      - openbao-token:/run/openbao:ro
+    networks: [units, database, openbao]
+    depends_on:
+      vault-migrate: { condition: service_completed_successfully }
+      openbao-init: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080"]
+      interval: 1s
+      retries: 60
+
+  egress:
+    image: ${AIKUORA_IMAGE_EGRESS:?the image of egress}
+    environment:
+      AIKUORA_EGRESS_CONDUCTOR_URL: https://conductor:8081
+      AIKUORA_EGRESS_CONDUCTOR_KEY_FILE: /run/secrets/record-key
+      AIKUORA_EGRESS_OUTBOUND_KEY_FILE: /run/secrets/outbound-key
+      AIKUORA_EGRESS_VAULT_URL: https://vault:8080
+      AIKUORA_EGRESS_VAULT_KEY_FILE: /run/secrets/egress-key
+      AIKUORA_EGRESS_TLS_CERT_FILE: /run/secrets/egress-tls-cert
+      AIKUORA_EGRESS_TLS_KEY_FILE: /run/secrets/egress-tls-key
+      AIKUORA_EGRESS_REQUEST_KEYS_FILE: /run/secrets/request-public-keys
+      AIKUORA_EGRESS_CA_FILE: /run/secrets/ca
+      AIKUORA_EGRESS_CONNECTORS: ${AIKUORA_EGRESS_CONNECTORS:-}
+      # A browser reaches the issuer at its address on this machine, egress at its name here.
+      AIKUORA_EGRESS_PROVIDERS: '{"http://localhost:${AIKUORA_ISSUER_PORT:?the host port of the issuer}": "http://issuer:8080"}'
+      # As given: the test model when unset, each kind's official address when set to nothing.
+      AIKUORA_EGRESS_MODEL_PROVIDERS: '${AIKUORA_EGRESS_MODEL_PROVIDERS-{"anthropic": "http://model:8080", "openai": "http://model:8080/v1"}}'
+    # Its keys to vault and to conductor's record, the key it knows conductor by, the public request
+    # keys every request is checked with, the authority, and its certificate.
+    secrets:
+      - egress-key
+      - record-key
+      - outbound-key
+      - request-public-keys
+      - ca
+      - egress-tls-cert
+      - egress-tls-key
+    # Alone on `default` beside the units' networks: the only way out.
+    networks: [default, units, sandbox]
+    # A connector may be a server on this machine, whose name Docker gives by itself only on some systems.
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    depends_on:
+      conductor: { condition: service_healthy }
+      vault: { condition: service_healthy }
+      issuer: { condition: service_healthy }
+      model: { condition: service_healthy }
+      standin: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080"]
+      interval: 1s
+      retries: 60
+
+  sandbox:
+    image: ${AIKUORA_IMAGE_SANDBOX:?the image of sandbox}
+    # An init process reaps the processes a killed build leaves to PID 1.
+    init: true
+    # The main process, root, keeps only what it needs to start each project's process under a user
+    # of its own and give it its folders; no process gains a privilege by running a program.
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID, CHOWN, FOWNER, DAC_OVERRIDE]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      AIKUORA_SANDBOX_CONDUCTOR_URL: https://conductor:8081
+      AIKUORA_SANDBOX_CONDUCTOR_KEY_FILE: /var/lib/aikuora/keys/sandbox-key
+      AIKUORA_SANDBOX_EGRESS_URL: https://egress:8080
+      AIKUORA_SANDBOX_CA_FILE: /run/secrets/ca
+    # Its key to conductor, the root of every project's own key, in a folder only root reaches;
+    # and the authority, which every process reads: sandbox serves nothing.
+    secrets:
+      - source: sandbox-key
+        target: /var/lib/aikuora/keys/sandbox-key
+      - ca
+    # Only with conductor and egress, its only way out.
+    networks: [sandbox]
+    depends_on:
+      conductor: { condition: service_healthy }
+      egress: { condition: service_healthy }
+
+  # The issuer of the project's team and of its apps' users: it signs in, with no password,
+  # `developer` when a sign-in names no one. It checks the engine's client assertions with the
+  # engine's public key.
+  issuer:
+    image: ${AIKUORA_IMAGE_ISSUER:?the image of the issuer}
+    environment:
+      ISSUER_URL: http://localhost:${AIKUORA_ISSUER_PORT:?the host port of the issuer}
+      ISSUER_CLIENT_ID: aikuora
+      ISSUER_ENGINE_KEY_FILE: /run/secrets/engine-public-key
+      ISSUER_DEFAULT_PERSON: developer
+    secrets: [engine-public-key]
+    ports:
+      - "127.0.0.1:${AIKUORA_ISSUER_PORT:?the host port of the issuer}:8080"
+      - "127.0.0.1::8081"
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080"]
+      interval: 1s
+      retries: 60
+
+  # The test model provider: it accepts any key, and answers by fixed rules. Only its control port
+  # is published.
+  model:
+    image: ${AIKUORA_IMAGE_MODEL:?the image of the test model}
+    ports:
+      - "127.0.0.1::8081"
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8081"]
+      interval: 1s
+      retries: 60
+
+  # The stand-in for an external system: it answers each connector under a path of its own, keeps
+  # what it is sent in memory, and tells it at its control port, the only one published.
+  standin:
+    image: ${AIKUORA_IMAGE_STANDIN:?the image of the stand-in system}
+    ports:
+      - "127.0.0.1::8081"
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8081"]
+      interval: 1s
+      retries: 60
+
+# The service key of each pair of a calling and a called unit, which both units of the pair read;
+# the installation's authority; and each server's certificate and key, made for its name alone.
+# Compose mounts them read-only at /run/secrets/ only in the services that name them.
+secrets:
+  conductor-key:
+    file: ${AIKUORA_SECRETS_DIR:?the folder of the installation's keys}/conductor-key
+  egress-key:
+    file: ${AIKUORA_SECRETS_DIR:?the folder of the installation's keys}/egress-key
+  record-key:
+    file: ${AIKUORA_SECRETS_DIR:?the folder of the installation's keys}/record-key
+  outbound-key:
+    file: ${AIKUORA_SECRETS_DIR:?the folder of the installation's keys}/outbound-key
+  sandbox-key:
+    file: ${AIKUORA_SECRETS_DIR:?the folder of the installation's keys}/sandbox-key
+  token-keys:
+    file: ${AIKUORA_SECRETS_DIR:?the folder of the installation's keys}/token-keys
+  request-keys:
+    file: ${AIKUORA_SECRETS_DIR:?the folder of the installation's keys}/keys/request-keys
+  request-public-keys:
+    file: ${AIKUORA_SECRETS_DIR:?the folder of the installation's keys}/keys/request-public-keys
+  # The engine's public key, which the issuer checks the engine's client assertions with.
+  engine-public-key:
+    file: ${AIKUORA_SECRETS_DIR:?the folder of the installation's keys}/keys/engine-public-key
+  engine-key:
+    file: ${AIKUORA_SECRETS_DIR:?the folder of the installation's keys}/keys/engine-key
+  ca:
+    file: ${AIKUORA_SECRETS_DIR:?the folder of the installation's keys}/keys/ca.pem
+  conductor-tls-cert:
+    file: ${AIKUORA_SECRETS_DIR:?the folder of the installation's keys}/keys/conductor.pem
+  conductor-tls-key:
+    file: ${AIKUORA_SECRETS_DIR:?the folder of the installation's keys}/keys/conductor.key
+  egress-tls-cert:
+    file: ${AIKUORA_SECRETS_DIR:?the folder of the installation's keys}/keys/egress.pem
+  egress-tls-key:
+    file: ${AIKUORA_SECRETS_DIR:?the folder of the installation's keys}/keys/egress.key
+  vault-tls-cert:
+    file: ${AIKUORA_SECRETS_DIR:?the folder of the installation's keys}/keys/vault.pem
+  vault-tls-key:
+    file: ${AIKUORA_SECRETS_DIR:?the folder of the installation's keys}/keys/vault.key
+  postgres-tls-cert:
+    file: ${AIKUORA_SECRETS_DIR:?the folder of the installation's keys}/keys/postgres.pem
+  postgres-tls-key:
+    file: ${AIKUORA_SECRETS_DIR:?the folder of the installation's keys}/keys/postgres.key
+  openbao-tls-cert:
+    file: ${AIKUORA_SECRETS_DIR:?the folder of the installation's keys}/keys/openbao.pem
+  openbao-tls-key:
+    file: ${AIKUORA_SECRETS_DIR:?the folder of the installation's keys}/keys/openbao.key
+
+# Each network holds only the peers that reach each other, internal, so none of them is a way out:
+# `units` for conductor, egress and vault; `sandbox` for sandbox, conductor and egress; `database`
+# for PostgreSQL, conductor, vault and their one-shot tasks; `openbao` for OpenBao, its preparation
+# and vault. `edge` is not internal only so Docker publishes the platform's port. `default` holds
+# egress and what it reaches here: the issuer, the test model and the stand-in.
+networks:
+  units:
+    internal: true
+  sandbox:
+    internal: true
+  database:
+    internal: true
+  openbao:
+    internal: true
+  edge:
+
+volumes:
+  postgres-data:
+  openbao-data:
+  openbao-audit:
+  openbao-unseal:
+  openbao-token:
+
+# Copies of the repository's files, since this file reaches none of them; a test fails when one
+# drifts. `$$` is Compose's way to write one `$`.
+configs:
+  # services/conductor/database/roles.sql
+  conductor-roles.sql:
+    content: |
+      -- The roles of conductor's database, created by whoever runs PostgreSQL before the first
+      -- migration: the owner runs the migrations, the application connects as a role that owns nothing
+      -- and cannot bypass row-level security, only the retention job may delete expired entries, and the
+      -- work role owns the one function that tells which projects have work: the migrator makes it and
+      -- hands it over, which needs the role's membership and the role's right to create in the schema.
+      -- The passwords are for a local database that lives only while it runs.
+      CREATE ROLE aikuora_migrator LOGIN PASSWORD 'aikuora_migrator';
+      CREATE ROLE aikuora_conductor LOGIN PASSWORD 'aikuora_conductor' NOSUPERUSER NOBYPASSRLS;
+      CREATE ROLE aikuora_retention NOLOGIN NOSUPERUSER NOBYPASSRLS;
+      GRANT CREATE ON SCHEMA public TO aikuora_migrator;
+      CREATE ROLE aikuora_work NOLOGIN NOSUPERUSER NOBYPASSRLS;
+      GRANT aikuora_work TO aikuora_migrator;
+      GRANT CREATE ON SCHEMA public TO aikuora_work;
+  # services/vault/database/roles.sql
+  vault-roles.sql:
+    content: |
+      -- The database and roles of vault, created by whoever runs PostgreSQL before the first migration:
+      -- vault keeps its data in a database of its own, which its migrator owns and runs the migrations
+      -- in, and the application connects as a role that owns nothing and cannot bypass row-level
+      -- security. The passwords are for a local database that lives only while it runs.
+      CREATE ROLE aikuora_vault_migrator LOGIN PASSWORD 'aikuora_vault_migrator';
+      CREATE ROLE aikuora_vault LOGIN PASSWORD 'aikuora_vault' NOSUPERUSER NOBYPASSRLS;
+      CREATE DATABASE vault OWNER aikuora_vault_migrator;
+  # deploy/local/postgres/pg_hba.conf
+  pg_hba.conf:
+    content: |
+      # Who PostgreSQL lets in, in the local run: anyone on the image's own local socket, which only a
+      # process in its container reaches, as the image allows, so `docker exec ... psql` works; and over
+      # the network only through TLS, with the role's password, never without it.
+      #
+      # TYPE     DATABASE  USER  ADDRESS  METHOD
+      local      all       all            trust
+      hostssl    all       all   all      scram-sha-256
+      hostnossl  all       all   all      reject
+  # deploy/local/openbao/openbao.hcl
+  openbao.hcl:
+    content: |
+      # OpenBao as the local run's key service: a real server, never in development mode, keeping its
+      # data in pebbledb on the `openbao-data` volume. It listens only on its own Compose network, where
+      # `vault` and `openbao-init` reach it over TLS 1.3 alone, with the certificate the installation's
+      # authority made for its name; no host port is published.
+
+      storage "pebbledb" {
+        path = "/openbao/file"
+      }
+
+      listener "tcp" {
+        address         = "0.0.0.0:8200"
+        tls_cert_file   = "/run/secrets/openbao-tls-cert"
+        tls_key_file    = "/run/secrets/openbao-tls-key"
+        tls_min_version = "tls13"
+      }
+
+      # The container cannot lock memory without the IPC_LOCK capability; a local run's key service
+      # accepts that its memory may be swapped.
+      disable_mlock = true
+
+      # Every request and answer, with its secrets hashed, on the `openbao-audit` volume. OpenBao only
+      # accepts audit devices declared here, not enabled through its API.
+      audit "file" "file" {
+        options {
+          file_path = "/openbao/logs/audit.log"
+        }
+      }
+  # deploy/local/openbao/init.sh
+  openbao-init.sh:
+    content: |
+      #!/bin/sh
+      # Prepares the local run's OpenBao at every start of the Compose project, then exits:
+      #
+      #   1. initializes it the first time, with a single unseal key share, and keeps that key and the
+      #      root token on the `openbao-unseal` volume, which only this container mounts;
+      #   2. unseals it, since OpenBao starts sealed after every restart;
+      #   3. enables the Transit engine with the master key `aikuora-master`, once;
+      #   4. writes the policy that lets vault only encrypt and decrypt with that key;
+      #   5. revokes vault's previous token and writes a fresh one, with no default policy, to the
+      #      `openbao-token` volume, which vault mounts read-only.
+      #
+      # It runs as root in OpenBao's own image, whose `bao` client reaches the server at BAO_ADDR over
+      # TLS, trusting only the installation's authority in BAO_CACERT.
+      set -eu
+
+      unseal=/openbao/unseal
+      token=/run/openbao/token
+
+      # Waits until the server answers: `bao status` exits 1 on an error, 2 when sealed.
+      until bao status >/dev/null 2>&1 || [ $$? -eq 2 ]; do
+        sleep 1
+      done
+
+      # `bao operator init -status` exits 0 when initialized and 2 when not.
+      if ! bao operator init -status >/dev/null 2>&1; then
+        umask 077
+        bao operator init -key-shares=1 -key-threshold=1 >"$$unseal/init.txt"
+        sed -n 's/^Unseal Key 1: //p' "$$unseal/init.txt" >"$$unseal/unseal-key"
+        sed -n 's/^Initial Root Token: //p' "$$unseal/init.txt" >"$$unseal/root-token"
+        rm "$$unseal/init.txt"
+      fi
+
+      if ! bao status >/dev/null 2>&1; then
+        bao operator unseal "$$(cat "$$unseal/unseal-key")" >/dev/null
+      fi
+
+      BAO_TOKEN=$$(cat "$$unseal/root-token")
+      export BAO_TOKEN
+
+      if ! bao secrets list | grep -q '^transit/'; then
+        bao secrets enable transit >/dev/null
+      fi
+      # Creating the key again leaves the existing one as it is.
+      bao write -f transit/keys/aikuora-master >/dev/null
+
+      bao policy write aikuora-vault - >/dev/null <<'POLICY'
+      path "transit/encrypt/aikuora-master" {
+        capabilities = ["update"]
+      }
+      path "transit/decrypt/aikuora-master" {
+        capabilities = ["update"]
+      }
+      POLICY
+
+      if [ -s "$$token" ]; then
+        bao token revoke "$$(cat "$$token")" >/dev/null 2>&1 || true
+      fi
+      # An orphan token without a TTL, so vault keeps working while the project runs; the next start
+      # replaces it.
+      fresh=$$(bao token create -orphan -no-default-policy -policy=aikuora-vault -field=token)
+      umask 022
+      printf '%s' "$$fresh" >"$$token.new"
+      chmod 0444 "$$token.new"
+      mv "$$token.new" "$$token"

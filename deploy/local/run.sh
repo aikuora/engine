@@ -87,46 +87,23 @@ secret() {
   fi
 }
 
-# The service keys, one per pair of a calling and a called unit, made once per Compose project:
-# conductor's and egress's to vault (`conductor-key`, `egress-key`), egress's to conductor's
-# record (`record-key`), conductor's to egress's outbound requests (`outbound-key`), and sandbox's
-# to conductor's work API (`sandbox-key`), the root of every project's own key. The containers'
-# users read them through Compose's secrets, which are bind mounts, so they are readable by all on
-# this machine, in a folder only this project uses.
-service_keys() {
-  mkdir -p "$secrets"
-  for pair in conductor egress record outbound sandbox; do
-    secret "$secrets/$pair-key" 32
-    chmod 0644 "$secrets/$pair-key"
-  done
-}
-
-# The key conductor signs platform tokens with, made once per Compose project, read as the service
-# keys are: 32 random bytes are a whole Ed25519 private key (RFC 8032), written in PKCS#8's fixed
-# form (RFC 8410), its 16-byte prefix in octal, then in base64 on one line.
-token_keys() {
-  mkdir -p "$secrets"
-  if [ ! -s "$secrets/token-keys" ]; then
-    (umask 077 && {
-      printf '\060\056\002\001\000\060\005\006\003\053\145\160\004\042\004\040'
-      dd if=/dev/urandom bs=32 count=1 2>/dev/null
-    } | base64 >"$secrets/token-keys")
-  fi
-  chmod 0644 "$secrets/token-keys"
-}
-
-# The installation's authority, each server's certificate and key, conductor's request keys and
-# the engine's own key, made once per Compose project by `tools/keys`, in an image the Dockerfile
-# builds as it builds the test model provider, run as this machine's user so the files are this
-# user's. The authority's private key is never written, so once they are made it signs nothing
-# else; removing the folder makes a new set at the next start, and a set made before the engine
-# had its own key gets that key alone. The containers' users read them through Compose's secrets,
-# as they read the service keys.
+# Every key of the installation, made once per Compose project by `tools/keys`: a service key per
+# pair of a calling and a called unit, the key conductor signs platform tokens with, and, in
+# `keys/`, the authority, each server's certificate and key, conductor's request keys and the
+# engine's own key. It runs in an image the Dockerfile builds as it builds the test model provider,
+# as this machine's user so the files are this user's, only when one is missing, and makes only
+# what is. The authority's private key is never written, so once they are made it signs nothing
+# else; removing the folder makes a new set at the next start. The containers' users read them
+# through Compose's secrets, which are bind mounts, so they are readable by all on this machine, in
+# a folder only this project uses.
 keys() {
-  mkdir -p "$secrets/keys"
-  if [ ! -s "$secrets/keys/ca.pem" ] || [ ! -s "$secrets/keys/engine-key" ]; then
-    AIKUORA_KEYS_USER="$(id -u):$(id -g)" COMPOSE_PROFILES=keys compose run --rm --build --no-deps keys
-  fi
+  mkdir -p "$secrets"
+  for key in conductor-key egress-key record-key outbound-key sandbox-key token-keys keys/ca.pem keys/engine-key; do
+    if [ ! -s "$secrets/$key" ]; then
+      AIKUORA_KEYS_USER="$(id -u):$(id -g)" COMPOSE_PROFILES=keys compose run --rm --build --no-deps keys
+      return
+    fi
+  done
 }
 
 # The notes API's key, made once per Compose project: only the notes API receives it, never vault's
@@ -304,8 +281,6 @@ port() {
 
 case "${1:-}" in
   up)
-    service_keys
-    token_keys
     keys
     entered_key
     model_key

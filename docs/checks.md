@@ -8,7 +8,7 @@ what its row says.
 | `format-check` | Rust code rustfmt would change |
 | `ts-format-check` | TypeScript code, `.ts` and `.tsx`, Oxfmt would change |
 | `ts-lint` | any Oxlint warning: a file over 400 lines, a function over 60 lines, nesting over 4, more than 5 parameters, a complexity over 10, or `any` |
-| `typecheck` | a TypeScript type error in the engine's end-to-end test, with its clients and types generated from the contracts it uses |
+| `typecheck` | a TypeScript type error in the engine's end-to-end test, with its clients and types generated from the contracts it uses; `dev:typecheck` does the same for `deploy/dev`'s test |
 | `clippy` | any Clippy lint of `Cargo.toml` and `clippy.toml`: unsafe code, `unwrap`, a function over 60 lines, nesting over 4, more than 5 parameters, a lint silenced without a reason, a tracing macro outside the `telemetry` crate, a direct TCP connection, printing to the terminal |
 | `deny` | a dependency with a license outside the list, from an unknown source, with an advisory, or a banned crate used outside its wrappers |
 | `filesize` | a code file over 400 lines without its tests |
@@ -22,6 +22,7 @@ what its row says.
 | `secrets` | a secret anywhere in the history (betterleaks, by `betterleaks.toml`'s rules: its own, except an example signed request whose signature is all zero bytes) |
 | `links`, `diagrams` | a broken link between files, or a Mermaid diagram that does not compile |
 | `workflows` | a workflow file actionlint rejects |
+| `dev:test` | `deploy/dev/compose.yaml` with an inline copy that differs from the repository's file, or without a protection of the root `compose.yaml`: a secret, a privilege, a network or an image's digest |
 
 `target/tools/bin/checks <check> <root>`, the binary of `tools/checks` that the tasks build, runs
 the checks of the repository's own code on any repository root: it prints one `path:line: rule:

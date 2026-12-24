@@ -27,7 +27,8 @@ start, that trusts only the installation's authority in the file `AIKUORA_EGRESS
 system's roots. It checks each request `conductor` signed with the one or two public keys in the
 file `AIKUORA_EGRESS_REQUEST_KEYS_FILE`, within the request's 120 seconds and 30 of leeway. It reaches each
 connector's external system at its base URL in `AIKUORA_EGRESS_CONNECTORS`, a JSON object of connector
-names to base URLs, and each trusted OIDC provider at its base URL in `AIKUORA_EGRESS_PROVIDERS`, a JSON
+names to base URLs, which may be absent or empty: `egress` then starts with no connector, and
+refuses a call to one it does not know. It reaches each trusted OIDC provider at its base URL in `AIKUORA_EGRESS_PROVIDERS`, a JSON
 object of issuers to base URLs, such as `{"http://localhost:5556/dex": "http://dex:5556"}`, or, for
 an issuer whose key set is at another origin, to `{"base", "keys"}`, where `keys` is that origin,
 reached there directly, such as `{"https://accounts.google.com": {"base":

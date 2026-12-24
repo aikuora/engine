@@ -55,7 +55,8 @@ pub struct Config {
     pub vault_url: String,
     /// The service key egress sends `vault`, read from its file.
     pub vault_key: String,
-    /// Each connector's external system, by its base URL.
+    /// Each connector's external system, by its base URL; none when the setting is absent or empty,
+    /// so every connector's call is refused.
     pub connectors: BTreeMap<String, String>,
     /// Each trusted OIDC provider, by the base URL egress reaches its issuer at, and the origin
     /// egress reaches its key set at when the operator placed it elsewhere; none when the setting
@@ -111,15 +112,15 @@ fn tls(
     ))
 }
 
-/// The connectors of `AIKUORA_EGRESS_CONNECTORS`, at least one.
+/// The connectors of `AIKUORA_EGRESS_CONNECTORS`, none when it is not set or set to nothing: an
+/// installation starts before any project has declared one.
 fn connectors(
     settings: &Settings<impl Fn(&str) -> Option<String>>,
 ) -> Result<BTreeMap<String, String>, SettingError> {
-    let connectors: BTreeMap<String, String> = settings.json(CONNECTORS, EXPECTED)?;
-    if connectors.is_empty() {
-        return Err(invalid(CONNECTORS, EXPECTED));
+    if settings.optional(CONNECTORS).is_none() {
+        return Ok(BTreeMap::new());
     }
-    Ok(connectors)
+    settings.json(CONNECTORS, EXPECTED)
 }
 
 /// The keys of egress's pairs, and the public keys it checks `conductor`'s requests with, each from
@@ -225,7 +226,6 @@ mod tests {
             (CONDUCTOR_KEY_FILE, key_file("record-key")),
             (OUTBOUND_KEY_FILE, key_file("outbound-key")),
             (VAULT_URL, "https://vault:8080".to_owned()),
-            (CONNECTORS, r#"{"notes": "http://notes:8080"}"#.to_owned()),
             (VAULT_KEY_FILE, key_file("egress-key")),
             (TLS_CERT_FILE, file("egress.pem", "a certificate")),
             (TLS_KEY_FILE, file("egress.key", "a key")),
@@ -275,7 +275,7 @@ mod tests {
     #[test]
     fn a_complete_configuration_is_read() {
         let config = read(complete()).unwrap();
-        assert_eq!(config.connectors["notes"], "http://notes:8080");
+        assert!(config.connectors.is_empty());
         assert_eq!(config.address.port(), 8080);
         assert_eq!(config.vault_key, "egress-key");
         assert_eq!(config.conductor_key, "record-key");
@@ -290,6 +290,27 @@ mod tests {
         );
         assert!(config.tls.key.display().to_string().contains("egress.key"));
         assert!(config.authority.display().to_string().contains("ca.pem"));
+    }
+
+    #[test]
+    fn connectors_are_optional_and_checked() {
+        for absent in ["", "{}"] {
+            assert!(
+                read(with(CONNECTORS, absent))
+                    .unwrap()
+                    .connectors
+                    .is_empty()
+            );
+        }
+        let named = read(with(CONNECTORS, r#"{"notes": "http://notes:8080"}"#)).unwrap();
+        assert_eq!(named.connectors["notes"], "http://notes:8080");
+        for refused in ["[]", "notes", r#"{"notes": 1}"#] {
+            assert_eq!(
+                read(with(CONNECTORS, refused)).err(),
+                Some(invalid(CONNECTORS, EXPECTED)),
+                "{refused}"
+            );
+        }
     }
 
     #[test]
@@ -390,7 +411,6 @@ mod tests {
             partial.remove(skipped);
             assert!(read(partial).is_err());
         }
-        assert!(read(with(CONNECTORS, "{}")).is_err());
         assert!(read(with(ADDRESS, "nowhere")).is_err());
         assert!(read(with(VAULT_KEY_FILE, "/nowhere/vault-key")).is_err());
         for name in [TLS_CERT_FILE, TLS_KEY_FILE, CA_FILE] {
