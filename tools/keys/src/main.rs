@@ -1,5 +1,6 @@
-//! `keys <folder>`: writes an installation's authority, its servers' certificates, `conductor`'s
-//! request keys and the engine's own key into the folder, unless it already holds them.
+//! `keys <folder>`: writes an installation's service keys, platform tokens' key, authority, servers'
+//! certificates, request keys and the engine's own key into the folder, each unless the folder
+//! already holds it.
 
 use std::path::PathBuf;
 

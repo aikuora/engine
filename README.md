@@ -48,8 +48,9 @@ the team issuer's address, its control port's and the engine's client id there, 
 kept in `target/local/<Compose project>/`, never committed; the platform's, Dex's and the test
 issuer's host ports are kept there too, since Dex's configuration and the team
 issuer's setting name them, and every other host port is left to Docker. So are the installation's
-authority, each server's certificate and key, made for its name alone, `conductor`'s request keys
-and the engine's own key, which `tools/keys` makes in `keys/` there; the units
+keys, which `tools/keys` makes: the units' service keys, the key of platform tokens and, in
+`keys/`, the authority, each server's certificate and key, made for its name alone, `conductor`'s
+request keys and the engine's own key; the units
 reach each other, PostgreSQL and OpenBao only over TLS 1.3, each trusting only that authority, and
 each is only on the Compose networks of the peers it reaches, which are internal, and only `egress`
 is on the network of the test external systems. Docker publishes no port from an internal network,
@@ -103,6 +104,13 @@ builder's team: it gets no invitation, and its admins sign in there, with no pas
 person a sign-in's `login_hint` names, once a test has set them, with the projects they govern, on
 the control port `moon run local:ports` prints as `team-issuer-control`.
 
+[`deploy/dev/compose.yaml`](deploy/dev/compose.yaml) runs the engine for a builder's own project
+from images alone: it builds nothing and reads no file of this repository, so it runs from any
+folder, and its first lines say what to set. It has the test issuer, the test model provider and a
+stand-in for external systems, no Dex and no notes API, and publishes no PostgreSQL port. The files
+it needs are copied into it, so a change to PostgreSQL's roles or access rules, or to OpenBao's
+configuration or preparation, is made in both, which `moon run dev:test` checks.
+
 Format the Rust and TypeScript code:
 
 ```sh
@@ -114,6 +122,7 @@ moon run repo:format
 | Run the checks a change affects, as the CI does | `moon ci` |
 | Run the unit tests, the contract tests and the checks' fixture tests | `moon run repo:test` |
 | Check that the local run's cleanup removes only the images this repository built | `moon run local:test` |
+| Check that the Compose file for published images matches the repository's files and keeps the protections of `compose.yaml` | `moon run dev:test` |
 | Write every generated contract from its unit's code | `moon run repo:contracts` |
 | Check the migrations' catalog, in containers | `moon run repo:catalog` |
 | Run the units' tests against their migrations in PostgreSQL, and against OpenBao, in containers | `moon run repo:integration` |
@@ -140,8 +149,8 @@ install` installs only proto's built-in tools; `moon run repo:setup` trusts the 
 `tools/checks` holds the repository's own checks, `tools/schema` holds the contract tests'
 shared checks, with jsonschema, [`tools/model`](tools/model/README.md) is the test model
 provider the tests script and the local run answers every model call with, never deployed
-elsewhere, and [`tools/keys`](tools/keys/README.md) makes an installation's authority, a
-certificate for each server's name and `conductor`'s request keys, once per local run.
+elsewhere, and [`tools/keys`](tools/keys/README.md) makes an installation's keys, its authority and a
+certificate for each server's name, once per installation.
 
 ## Documentation
 

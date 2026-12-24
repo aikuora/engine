@@ -28,10 +28,10 @@ services:
       interval: 1s
       retries: 60
 
-  # Makes the installation's authority, each server's certificate and key, conductor's request keys
-  # and the engine's own key into the project's `keys` folder, once: `run.sh up` runs it as this
-  # machine's user before anything starts, and a folder that already holds an authority is left as
-  # it is, but for the engine's key when it has none. In a profile of its own, so nothing else
+  # Makes every key of the installation into the project's folder, once: the service keys, the key
+  # of platform tokens, the authority, each server's certificate and key, conductor's request keys
+  # and the engine's own key. `run.sh up` runs it as this machine's user before anything starts,
+  # and a key the folder already holds is left as it is. In a profile of its own, so nothing else
   # starts it.
   keys:
     build:
@@ -45,7 +45,7 @@ services:
     user: ${AIKUORA_KEYS_USER:-}
     network_mode: none
     volumes:
-      - ${AIKUORA_SECRETS_DIR:?run deploy/local/run.sh, which makes the keys}/keys:/keys
+      - ${AIKUORA_SECRETS_DIR:?run deploy/local/run.sh, which makes the keys}:/keys
 
   # The test issuer, standing in for the team issuer: it signs in, with no password, the person a
   # sign-in's `login_hint` names, as a test sets them on its control port, with a role claim naming

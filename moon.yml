@@ -275,6 +275,8 @@ tasks:
       - '~:links'
       - '~:diagrams'
       - 'local:test'
+      - 'dev:test'
+      - 'dev:typecheck'
       - '~:workflows'
       - '~:test'
       - '~:catalog'

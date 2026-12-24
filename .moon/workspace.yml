@@ -1,8 +1,9 @@
 # `repo`, at the root, holds the checks and tests of the one Rust workspace and its units; `local`
-# runs the governed chain on this machine.
+# runs the governed chain on this machine; `dev` is the engine from published images alone.
 projects:
   repo: '.'
   local: 'deploy/local'
+  dev: 'deploy/dev'
 
 vcs:
   client: 'git'

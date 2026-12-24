@@ -7,9 +7,9 @@
 # service is only on the networks of the peers it reaches, internal ones with no way out; only
 # egress is also on `default`, the network of the test external systems and the internet, and
 # conductor and PostgreSQL each on one more, of their published port alone. The service
-# keys and the keys of platform tokens come from files `deploy/local/run.sh` makes once per Compose
-# project, in AIKUORA_SECRETS_DIR; so do, in its `keys` folder, the installation's authority and each
-# server's certificate and key, which `tools/keys` makes. The units reach each other, PostgreSQL
+# keys and the keys of platform tokens come from files `tools/keys` makes once per Compose
+# project, which `deploy/local/run.sh` runs, in AIKUORA_SECRETS_DIR; so do, in its `keys` folder, the
+# installation's authority and each server's certificate and key. The units reach each other, PostgreSQL
 # and OpenBao only over TLS 1.3, each trusting only that authority.
 
 # Every unit's image builds from the repository's Dockerfile, its cargo target cache named after the

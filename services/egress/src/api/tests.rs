@@ -226,6 +226,22 @@ async fn a_recorded_call_that_reaches_nothing_is_reported_uncertain() {
     );
 }
 
+/// An egress with no connector serves, and refuses the call of every connector: none is reached.
+#[tokio::test]
+async fn a_call_is_refused_when_egress_has_no_connector() {
+    let (base, _) = fake().await;
+    let ports = Ports {
+        external: Connectors::new(&BTreeMap::new()).unwrap(),
+        ..ports(&base, &base)
+    };
+    let egress = Served::start(call_api(ports)).await.unwrap();
+    let answer = egress
+        .call(&SEND_CALL, &[], Some(&notes_call()))
+        .await
+        .unwrap();
+    assert_eq!(answer.status, 502);
+}
+
 #[tokio::test]
 async fn a_call_is_recorded_with_its_requests_sequence() {
     let (base, _) = fake().await;

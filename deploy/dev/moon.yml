@@ -1,0 +1,27 @@
+$schema: 'https://moonrepo.dev/schemas/project.json'
+
+language: 'typescript'
+layer: 'automation'
+project:
+  title: 'dev'
+  description: 'The engine on one machine from published images alone, as one Compose file.'
+
+tasks:
+  # The Compose file's inline copies are the repository's files, and it loses no protection of the
+  # root compose.yaml; it only reads the files, through Docker's CLI, with no Docker engine.
+  test:
+    command: 'node --test compose.test.ts'
+    inputs:
+      - 'compose.yaml'
+      - 'compose.test.ts'
+      - '/compose.yaml'
+      - '/deploy/local/openbao/*'
+      - '/deploy/local/postgres/*'
+      - '/services/*/database/roles.sql'
+
+  typecheck:
+    command: 'pnpm exec tsc --noEmit -p tsconfig.json'
+    inputs:
+      - 'compose.test.ts'
+      - 'tsconfig.json'
+      - '/package.json'

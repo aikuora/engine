@@ -82,9 +82,9 @@ COPY --from=issuer-build /out/issuer /usr/local/bin/issuer
 EXPOSE 8080 8081
 ENTRYPOINT ["issuer"]
 
-# The tool that makes an installation's authority, its servers' certificates, conductor's request
-# keys and the engine's own key, for the local run only: built in a cargo build of its own, and
-# copied into no unit's image. It writes into the folder mounted at `/keys`, as the user who runs
+# The tool that makes an installation's keys (the service keys, the key of platform tokens, the
+# authority, its servers' certificates, conductor's request keys and the engine's own key), for a
+# run on one machine only: built in a cargo build of its own, and copied into no unit's image. It writes into the folder mounted at `/keys`, as the user who runs
 # it.
 FROM source AS keys-build
 ARG AIKUORA_CARGO_TARGET=engine-cargo-target
