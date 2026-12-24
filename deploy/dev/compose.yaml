@@ -342,8 +342,9 @@ services:
       interval: 1s
       retries: 60
 
-  # The stand-in for an external system: it answers each connector under a path of its own, keeps
-  # what it is sent in memory, and tells it at its control port, the only one published.
+  # The stand-in for an external system: it answers every connector at the same address, so two that
+  # call the same path share what it holds. It keeps what it is sent in memory, and tells it at its
+  # control port, the only one published.
   standin:
     image: ${AIKUORA_IMAGE_STANDIN:?the image of the stand-in system}
     ports:
