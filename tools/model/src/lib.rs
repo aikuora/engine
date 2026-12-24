@@ -1,13 +1,15 @@
 //! The test model provider: it answers as Anthropic's Messages API and `OpenAI`'s Responses API, as
 //! rig 0.47.2 reads them, what each test scripts on its control port, and records every request it
-//! receives. With nothing scripted, it answers as a request's last message asks. It reads each
-//! dialect on its own, never the platform's types, so a test of `egress` checks egress against the
-//! wire and not against itself.
+//! receives. With nothing scripted, it answers by fixed rules, over the tools the request lists. It
+//! reads each dialect on its own, never the platform's types, so a test of `egress` checks egress
+//! against the wire and not against itself.
 
 mod control;
 mod dialect;
+mod example;
 mod provider;
 mod script;
+mod unscripted;
 
 use std::io;
 use std::sync::Arc;

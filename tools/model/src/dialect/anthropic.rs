@@ -4,8 +4,9 @@
 
 use serde_json::{Value, json};
 
-use super::{Chosen, Frame, Said, named, present, text_of};
+use super::{Chosen, Frame, named, present, text_of};
 use crate::script::{Answer, Fail};
+use crate::unscripted::Said;
 
 /// `answer` as Messages events: `message_start` with the input's counters, a thinking block whose
 /// pieces are `thinking_delta`s, a text block whose pieces are `text_delta`s, a `tool_use` block

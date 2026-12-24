@@ -1,12 +1,12 @@
 # model
 
 The test model provider. It answers as Anthropic's Messages API and OpenAI's Responses API, the
-way rig 0.47.2 reads them, with what each test scripts, and keeps every request it receives. It is
-test support for `egress` and for whoever runs the platform against it. It is no unit and is never
-deployed outside the local run and the tests: the root `Dockerfile` builds it as the target `model`,
-in a cargo build of its own that no unit's image copies, and the local run
-(`deploy/local/compose.yaml`) starts it as the service `model`, which `egress` sends every model
-call to, and publishes its control port, which `moon run local:ports` prints as `model`.
+way rig 0.47.2 reads them, with what each test scripts, or by fixed rules when nothing is, and keeps
+every request it receives. It is test support for `egress` and for whoever runs the platform against
+it. It is no unit and is never deployed outside the local run and the tests: the root `Dockerfile`
+builds it as the target `model`, in a cargo build of its own that no unit's image copies, and the
+local run (`deploy/local/compose.yaml`) starts it as the service `model`, which `egress` sends every
+model call to, and publishes its control port, which `moon run local:ports` prints as `model`.
 
 ## How it works
 
@@ -17,10 +17,12 @@ flowchart LR
   control["control port: /script, /release, /requests, /ready"]
   provider["provider port: /v1/messages, .../responses"]
   models["Models: each model's answers, requests and held answers"]
+  unscripted["unscripted: the answer by fixed rules, over the tools listed"]
   test -- "scripts, releases, reads" --> control
   egress -- "a model call, as each kind" --> provider
   control --> models
   provider --> models
+  provider -- "a request with nothing scripted" --> unscripted
 ```
 
 The program listens on two ports, both plain HTTP: the provider port on `MODEL_PROVIDER_ADDRESS`
@@ -38,15 +40,35 @@ ended. Anthropic's usage carries the input tokens less those the cache read or w
 sends them, so rig adding them back gives the scripted input; a counter that is not scripted is not
 sent. Only the control port answers `GET /ready`; the provider port answers it `404`.
 
-With nothing scripted for a model, a request is answered from its last message: `add a note <text>`
-chooses `add_note` with `{"text": "<text>"}`, `list my notes` chooses `list_notes` with `{}`, a
-tool's result is answered with that result's text, and anything else with `ok`.
+With nothing scripted for a model, `unscripted` answers a request by fixed rules, over the tools the
+request lists, so an agent it has never seen can be tried without a real model. The first that
+applies decides:
+
+| The request last says | The answer |
+|---|---|
+| A tool's result | That result's text. |
+| `add a note <text>`, or exactly `list my notes` | Chooses `add_note` with `{"text": "<text>"}`, or `list_notes` with `{}`; only when the request lists that tool, or no tool at all. |
+| `/<tool> {json}` | Chooses that tool with that input as given, even one its schema refuses, so the platform's own refusal can be seen. With no JSON, `{}`. |
+| A message that names a tool, by its name or its name's words in a row, in any case | Chooses that tool. When it takes a single text (its only field, or the only one it requires, with no `enum`, `const`, `format` or `pattern`), the rest of the message is that text, less a `:` after the name; otherwise its input is `{}`. |
+| Anything else | That it is a test model, each tool with a line that calls it when typed, and that a real key is set with `aikuora keys set <kind>`, the kind of the request's dialect. |
+
+For example, a tool `water_fern` that takes `{"place": <text>}` is chosen with `{"place": "in the hall"}`
+by both `water fern in the hall` and `/water_fern {"place": "in the hall"}`; `water the fern` does
+not name it.
+
+- When a message names two tools, the one named first is chosen; of two named at the same place, the
+  one whose name has more words; and then the one the request lists first.
+- When the tool requires more than the message gives, or the JSON is broken or no object, nothing is
+  called: the answer says why and gives the tool's example.
+- `example` makes each example from the tool's schema: the fields it requires, or its only one, each
+  with the value the schema gives (`const`, `default`, `examples`, `enum`) or one its type, format
+  and limits take. A text with a `pattern` needs one of those values for its example to work.
 
 ## Control interface
 
 - `POST /script` with `{"model", "answers": [...], "wait"?}` queues the answers, one per request to
   that model, after any already queued, and answers `204`. With `"wait": true`, from then on a
-  request with nothing queued waits for the next script instead of the answer its text asks for.
+  request with nothing queued waits for the next script instead of the answer of the rules.
   A script with any member it does not know, here or in an answer, is refused with `422`, naming
   it.
 - `POST /release?model=<model>` releases the answer that model holds: `204`, or `404` when it holds
@@ -88,7 +110,7 @@ sequenceDiagram
   participant P as provider port
   T->>C: POST /script {model, answers}
   E->>P: a model call
-  P->>P: record it, take the next answer, or the one its text asks for
+  P->>P: record it, take the next answer, or the one the fixed rules give
   P-->>E: the answer, streamed, held, dropped or failed as scripted
   T->>C: POST /release?model= when it holds
   T->>C: GET /requests?model=
