@@ -1,0 +1,14 @@
+# Changelog
+
+## 0.1.0 (2026-12-24)
+
+
+### Features
+
+* add a stand-in for a connector's external system ([#4](https://github.com/aikuora/engine/issues/4)) ([25d7a71](https://github.com/aikuora/engine/commit/25d7a71ea7f03e9229ba9f57956d937522ac1c82))
+* let the test issuer sign end users in to apps ([#3](https://github.com/aikuora/engine/issues/3)) ([8e9f8bf](https://github.com/aikuora/engine/commit/8e9f8bf7ad2bf03b4d20be6344f3d0602fd658f9))
+* let the test model answer for tools it has never seen ([#2](https://github.com/aikuora/engine/issues/2)) ([2107896](https://github.com/aikuora/engine/commit/21078968bfa2700e6245cdd4cf2b456b4c9f54f3))
+* name the four images for local use only engine-dev ([#11](https://github.com/aikuora/engine/issues/11)) ([a507810](https://github.com/aikuora/engine/commit/a507810d2c5a6e1fd8169e025df40c16eecbe472))
+* run the engine from images alone, with one Compose file ([#1](https://github.com/aikuora/engine/issues/1)) ([b57dc8f](https://github.com/aikuora/engine/commit/b57dc8f45f4d8bc0caeb221da212e1884768a0cd))
+* say who sends each call that leaves the engine ([#8](https://github.com/aikuora/engine/issues/8)) ([2ba7afd](https://github.com/aikuora/engine/commit/2ba7afddcfd24aeeb974c5237750eb4ea43414df))
+* start Aikuora Engine, the open headless engine ([5a28c87](https://github.com/aikuora/engine/commit/5a28c876aa732f7d925f108471c16ae53a8827f6))

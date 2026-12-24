@@ -41,7 +41,7 @@ pub const CALL_TIME_LIMIT: Duration = Duration::from_secs(30);
 /// The `User-Agent` of every request that leaves the engine without one of its own: some systems,
 /// GitHub's API among them, refuse a request with none. It names the engine alone, never a project.
 /// The release writes its version here.
-pub const USER_AGENT: &str = "aikuora-engine/0.0.0"; // x-release-please-version
+pub const USER_AGENT: &str = "aikuora-engine/0.1.0"; // x-release-please-version
 /// The header that names one request however often it is sent, so a system that keeps it applies
 /// that request once.
 const IDEMPOTENCY_KEY: &str = "idempotency-key";
