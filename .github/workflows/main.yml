@@ -1,6 +1,7 @@
 # A pull request merges only when it is up to date with main, so its checks already ran on the
-# result. A push to main saves the caches every pull request restores, and runs the end-to-end
-# test, which costs too much for every pull request.
+# result. A push to main saves the caches every pull request restores, runs the end-to-end test,
+# which costs too much for every pull request, and, once the repository variable RELEASES is `on`,
+# keeps release-please's pull request current.
 name: main
 
 on:
@@ -55,3 +56,25 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: moon run repo:e2e
 
+  # Opens or updates the one release pull request, and tags the engine and drafts its Release once
+  # that pull request merges, which only a maintainer does by hand: nothing sets it to merge on its
+  # own. It acts as a GitHub App, because a pull request opened with the workflow's own token starts
+  # no workflow, and the release pull request could then never pass its CI. It stays skipped until
+  # the repository variable RELEASES is `on`, which docs/releases.md says when to set.
+  release-please:
+    name: release pull request and tag
+    if: vars.RELEASES == 'on'
+    runs-on: ubuntu-slim
+    timeout-minutes: 20
+    steps:
+      - id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+      # Bundles release-please 17.12.0; release-please-config.json says what it releases.
+      - uses: googleapis/release-please-action@668c1de704f17c706ec89857d41bc761a4835d9a # v5.0.2
+        with:
+          token: ${{ steps.app.outputs.token }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json

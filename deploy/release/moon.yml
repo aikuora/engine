@@ -1,0 +1,26 @@
+$schema: 'https://moonrepo.dev/schemas/project.json'
+
+language: 'typescript'
+layer: 'automation'
+project:
+  title: 'release'
+  description: 'What a release publishes: its images, its files and its notes.'
+
+tasks:
+  # The scripts of a release on small image layouts the test makes, with skopeo and cosign faked,
+  # and the permissions of the workflows that rehearse one: no Docker, no network, nothing pushed.
+  test:
+    command: 'node --test release.test.ts'
+    inputs:
+      - '*.ts'
+      - '/deploy/dev/compose.yaml'
+      - '/contracts/external/*'
+      - '/.github/workflows/release*.yml'
+      - '/release-please-config.json'
+
+  typecheck:
+    command: 'pnpm exec tsc --noEmit -p tsconfig.json'
+    inputs:
+      - '*.ts'
+      - 'tsconfig.json'
+      - '/package.json'

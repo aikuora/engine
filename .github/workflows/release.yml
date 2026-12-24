@@ -1,0 +1,103 @@
+# Publishes the engine: its images on GitHub Container Registry, for arm64 and x86-64, signed, and
+# its GitHub Release with the public contracts, the Compose file of one machine and the images'
+# digests. Merging release-please's pull request pushes the tag that starts it: release-please acts
+# as a GitHub App, since a tag pushed with a workflow's own token starts no workflow. `candidate`
+# runs every check and test and builds everything with a token that only reads; only if it passes
+# does `publish`, which builds nothing, push, sign and attach what `candidate` left. `publish` alone
+# may write, and it runs in the `release` environment, which only release tags may use. When
+# anything before `publish` fails nothing is published, and the Release stays a draft until the
+# last step. `release-rehearsal` runs the same candidate by hand. No job runs until the repository
+# variable RELEASES is `on`.
+name: release
+
+on:
+  push:
+    # The same pattern is in the `release` environment's tag policy and in the release tags'
+    # ruleset, and all three change together.
+    tags: ['engine-v*']
+
+permissions:
+  contents: read
+
+# Runs of the same tag never overlap, and a run in progress is never cancelled halfway.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    name: version
+    if: vars.RELEASES == 'on'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The version published is the one release-please tagged, or nothing is.
+      - id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(jq -r '."."' .release-please-manifest.json)
+          test "engine-v$version" = "$TAG"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  candidate:
+    name: candidate
+    needs: version
+    if: vars.RELEASES == 'on'
+    uses: ./.github/workflows/release-candidate.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+
+  publish:
+    name: publish the images and the Release
+    needs: candidate
+    if: vars.RELEASES == 'on'
+    # Its Skopeo, which pushes the images, comes with the runner.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    # GitHub lets only release tags use this environment.
+    environment: release
+    permissions:
+      # Attaches the files to the tag's draft Release and publishes it.
+      contents: write
+      # Pushes the images and their signatures.
+      packages: write
+      # cosign signs with this job's OIDC identity, so no signing key exists.
+      id-token: write
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: moonrepo/setup-toolchain@966619d7b96f9e64b8b672ae3e1f70dc3aeb6dfc # v0.6.5
+        with:
+          cache: false
+      - run: proto install node
+      # The action checks cosign's own signature before it installs it.
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.6
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+      # The tag's draft Release must exist before anything is published, so a release-please run
+      # that pushed the tag but never drafted its Release publishes nothing, and neither does a
+      # second run of a version already released.
+      - run: test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
+      # Skopeo and cosign both read the sign-in Docker keeps.
+      - run: echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - run: node deploy/release/publish.ts "$RUNNER_TEMP/release"
+      - run: gh release upload "$TAG" "$RUNNER_TEMP"/release/files/* --repo "$GITHUB_REPOSITORY" --clobber
+      # The changelog release-please wrote, then the images and how to verify them.
+      - run: |
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/release/notes.md" >> "$RUNNER_TEMP/notes.md"
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/notes.md" --draft=false

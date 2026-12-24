@@ -1,0 +1,4 @@
+{
+  "extends": "../../services/conductor/tests/e2e/tsconfig.json",
+  "include": ["*.ts"]
+}

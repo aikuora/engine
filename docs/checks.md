@@ -8,7 +8,7 @@ what its row says.
 | `format-check` | Rust code rustfmt would change |
 | `ts-format-check` | TypeScript code, `.ts` and `.tsx`, Oxfmt would change |
 | `ts-lint` | any Oxlint warning: a file over 400 lines, a function over 60 lines, nesting over 4, more than 5 parameters, a complexity over 10, or `any` |
-| `typecheck` | a TypeScript type error in the engine's end-to-end test, with its clients and types generated from the contracts it uses; `dev:typecheck` does the same for `deploy/dev`'s test |
+| `typecheck` | a TypeScript type error in the engine's end-to-end test, with its clients and types generated from the contracts it uses; `dev:typecheck` and `release:typecheck` check the types of `deploy/dev`'s test and `deploy/release`'s scripts |
 | `clippy` | any Clippy lint of `Cargo.toml` and `clippy.toml`: unsafe code, `unwrap`, a function over 60 lines, nesting over 4, more than 5 parameters, a lint silenced without a reason, a tracing macro outside the `telemetry` crate, a direct TCP connection, printing to the terminal |
 | `deny` | a dependency with a license outside the list, from an unknown source, with an advisory, or a banned crate used outside its wrappers |
 | `filesize` | a code file over 400 lines without its tests |
@@ -23,6 +23,7 @@ what its row says.
 | `links`, `diagrams` | a broken link between files, or a Mermaid diagram that does not compile |
 | `workflows` | a workflow file actionlint rejects |
 | `dev:test` | `deploy/dev/compose.yaml` with an inline copy that differs from the repository's file, or without a protection of the root `compose.yaml`: a secret, a privilege, a network or an image's digest |
+| `release:test` | the release's scripts leaving out an image, a processor, a label or a file, or signing what the registry does not serve; a rehearsal with a permission or a secret to publish with; or a job of the `release` workflow that does not wait for `RELEASES` |
 
 `target/tools/bin/checks <check> <root>`, the binary of `tools/checks` that the tasks build, runs
 the checks of the repository's own code on any repository root: it prints one `path:line: rule:
@@ -31,14 +32,16 @@ the check cannot run.
 
 ## When it runs
 
-GitHub Actions runs the same moon tasks, at three moments:
+GitHub Actions runs the same moon tasks at these moments:
 
 | When | Workflow | What runs | What it holds back |
 |---|---|---|---|
 | Every push to a pull request | `pull-request.yml` | `moon ci` over what the change affects: every check above but `catalog`, plus `test`; `catalog` and the units' tests in PostgreSQL or OpenBao, in containers, only when the change affects them. Each job runs only the tasks it names and what they need, never a task that depends on them (`--downstream none`), so no end-to-end test runs | The pull request: its four jobs must pass before it enters `main` |
 | Every pull request, when opened, pushed to or its title edited | `pull-request-title.yml` | `committed` over the subject the squash will write on `main`: the title followed by ` (#N)` | The pull request, like the four jobs above |
-| Every push to `main` | `main.yml` | Saves the build cache and runs the end-to-end test (`e2e`) | Nothing: the change is already on `main`, and a failure shows on its commit |
+| Every push to `main` | `main.yml` | Saves the build cache and runs the end-to-end test (`e2e`); once releases are on, `release-please` also keeps the release pull request current | Nothing: the change is already on `main`, and a failure shows on its commit |
 | Every night, only if `main` changed since the last successful night, or by hand | `nightly.yml` | Regardless of what changed: `catalog`, the PostgreSQL and OpenBao tests, `e2e`, `osv`, `secrets` and `workflows`. It also names `check`, `links-external` and `coverage`, which moon skips there, since those tasks are marked `runInCI: false` and GitHub Actions sets `CI` | Nothing: a failure shows on the run |
+| By hand, from any branch | `release-rehearsal.yml` | Everything a release does but publish, through `release-candidate.yml`: `check` and `e2e`, whatever changed, the images for both architectures and the release's files ([releases.md](releases.md#rehearsing-a-release)) | Nothing: it publishes nothing |
+| Every release tag, once releases are on | `release.yml` | The same `release-candidate.yml`, then the publication ([releases.md](releases.md)) | The release: nothing is published unless it passes |
 
 The pre-commit hook formats the staged Rust and TypeScript files, runs the checks the staged files affect and scans
 them for secrets; the commit-msg hook validates the message with `committed.toml`.

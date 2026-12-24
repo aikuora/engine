@@ -277,6 +277,8 @@ tasks:
       - 'local:test'
       - 'dev:test'
       - 'dev:typecheck'
+      - 'release:test'
+      - 'release:typecheck'
       - '~:workflows'
       - '~:test'
       - '~:catalog'
