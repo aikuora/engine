@@ -1,6 +1,9 @@
 //! The issuer through both of its ports, as `egress`, a browser and a test reach them: discovery and
 //! the key set, a sign-in with no password by `login_hint`, the code's trade with the engine's
-//! assertion for an RS256 ID token naming the person's projects, and every refusal.
+//! assertion for an RS256 ID token naming the person's projects, and every refusal. An app's sign-in
+//! is in `apps`.
+
+mod apps;
 
 use std::sync::Arc;
 
@@ -57,11 +60,17 @@ struct Started {
 }
 
 fn started() -> Started {
+    started_with(None)
+}
+
+/// As `started`, with `default_person` signed in when a request names no one.
+fn started_with(default_person: Option<&str>) -> Started {
     let engine = EngineKey::new();
     let settings = Settings {
         issuer: ISSUER.to_owned(),
         client_id: CLIENT.to_owned(),
         engine_key: engine.public.clone(),
+        default_person: default_person.map(str::to_owned),
     };
     Started {
         issuer: Arc::new(Issuer::new(&settings).unwrap()),
@@ -165,14 +174,19 @@ impl Started {
         self.token(&traded(code, verifier, &assertion), None).await
     }
 
-    /// The claims of `id_token`, checked against the key set the issuer publishes.
+    /// The claims of the engine's `id_token`, checked against the key set the issuer publishes.
     async fn verified(&self, id_token: &str) -> Value {
+        self.verified_for(CLIENT, id_token).await
+    }
+
+    /// As `verified`, for the client `audience`.
+    async fn verified_for(&self, audience: &str, id_token: &str) -> Value {
         let keys: JwkSet = serde_json::from_slice(&self.get("/keys").await.body).unwrap();
         let header = decode_header(id_token).unwrap();
         assert_eq!(header.alg, Algorithm::RS256);
         let key = keys.find(header.kid.as_deref().unwrap()).unwrap();
         let mut validation = Validation::new(Algorithm::RS256);
-        validation.set_audience(&[CLIENT]);
+        validation.set_audience(&[audience]);
         validation.set_issuer(&[ISSUER]);
         let key = DecodingKey::from_jwk(key).unwrap();
         decode::<Value>(id_token, &key, &validation).unwrap().claims
@@ -196,7 +210,7 @@ fn traded<'a>(code: &'a str, verifier: &'a str, assertion: &'a str) -> Vec<(&'a 
 }
 
 #[tokio::test]
-async fn its_discovery_names_its_endpoints_at_the_issuer_and_takes_only_private_key_jwt() {
+async fn its_discovery_names_its_endpoints_at_the_issuer_and_what_it_supports() {
     let issuer = started();
     let document = issuer.get("/.well-known/openid-configuration").await.json();
     assert_eq!(document["issuer"], ISSUER);
@@ -208,7 +222,11 @@ async fn its_discovery_names_its_endpoints_at_the_issuer_and_takes_only_private_
     assert_eq!(document["jwks_uri"], format!("{ISSUER}/keys"));
     assert_eq!(
         document["token_endpoint_auth_methods_supported"],
-        json!(["private_key_jwt"])
+        json!([
+            "private_key_jwt",
+            "client_secret_basic",
+            "client_secret_post"
+        ])
     );
     assert_eq!(
         document["id_token_signing_alg_values_supported"],
@@ -217,6 +235,14 @@ async fn its_discovery_names_its_endpoints_at_the_issuer_and_takes_only_private_
     assert_eq!(
         document["code_challenge_methods_supported"],
         json!(["S256"])
+    );
+    assert_eq!(
+        document["grant_types_supported"],
+        json!(["authorization_code", "refresh_token"])
+    );
+    assert_eq!(
+        document["scopes_supported"],
+        json!(["openid", "email", "offline_access"])
     );
     let keys = issuer.get("/keys").await.json();
     let key = &keys["keys"].as_array().unwrap()[..];
@@ -337,7 +363,7 @@ async fn prompt_login_or_max_age_zero_authenticates_the_person_again() {
 }
 
 #[tokio::test]
-async fn the_token_endpoint_takes_only_the_engines_assertion() {
+async fn the_engine_authenticates_with_its_assertion_alone() {
     let issuer = started();
     issuer.set(MEMBER, &json!({"projects": [PROJECT]})).await;
     let code = issuer.code(MEMBER, &[]).await;
@@ -347,12 +373,15 @@ async fn the_token_endpoint_takes_only_the_engines_assertion() {
     let without: Vec<_> = fields[..5].to_vec();
     let mut with_secret = fields.clone();
     with_secret.push(("client_secret", "a-secret"));
+    let mut secret_alone = without.clone();
+    secret_alone.push(("client_secret", "a-secret"));
     let mut another_client = fields.clone();
     another_client[4] = ("client_id", "aikuora-other");
     let forged = traded(&code, VERIFIER, &other);
     let refusals = [
         (without, None),
         (with_secret, None),
+        (secret_alone, None),
         (another_client, None),
         (forged, None),
         (fields.clone(), Some("Basic YWlrdW9yYTpzZWNyZXQ=")),
