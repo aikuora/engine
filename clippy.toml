@@ -28,5 +28,6 @@ disallowed-macros = [
 # endpoint the operator configures. A crate allowed to connect says why with `#[expect(...)]`.
 disallowed-methods = [
   { path = "std::net::TcpStream::connect", reason = "connections go through egress or a named adapter", allow-invalid = true },
+  { path = "std::net::TcpStream::connect_timeout", reason = "connections go through egress or a named adapter", allow-invalid = true },
   { path = "tokio::net::TcpStream::connect", reason = "connections go through egress or a named adapter", allow-invalid = true },
 ]

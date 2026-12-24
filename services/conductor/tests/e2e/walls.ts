@@ -42,7 +42,8 @@ interface Process {
  * a plain request, TLS 1.2, and a handshake trusting Node's public roots alone or naming another
  * server each get nothing; only TLS 1.3, verified with the installation's authority for the
  * listener's own name, connects. PostgreSQL lets no one in without TLS, nor with TLS 1.2, and
- * verified with the authority for its name, it asks for the role's password. */
+ * verified with the authority for its name, it asks for the role's password. `conductor` and `vault`,
+ * whose PostgreSQL client also trusts their system's authorities, have none; `egress` alone does. */
 export async function onlyTls(stack: Stack): Promise<void> {
   for (const { network, host, port } of LISTENERS) {
     const other = host === "vault" ? "egress" : "vault";
@@ -56,6 +57,9 @@ export async function onlyTls(stack: Stack): Promise<void> {
     const met = await stack.probeOn(network, tries);
     expect(met, host).toEqual([PLAIN_REFUSED, REFUSED, REFUSED, REFUSED, "TLSv1.3 verified"]);
   }
+  expect(await stack.publicAuthorities("conductor")).toBe(0);
+  expect(await stack.publicAuthorities("vault")).toBe(0);
+  expect(await stack.publicAuthorities("egress")).toBeGreaterThan(100);
   const at = "host=postgres dbname=postgres user=aikuora_conductor connect_timeout=5";
   expect(await stack.psqlOn(`${at} sslmode=disable`)).toMatch(/^refused: .*no encryption/s);
   const old = `${at} sslmode=require ssl_max_protocol_version=TLSv1.2`;

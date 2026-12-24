@@ -35,12 +35,20 @@ RUN --mount=type=cache,id=engine-cargo-registry,target=/usr/local/cargo/registry
     && mkdir -p /out \
     && cp target/release/listening /out/
 
-# Debian 13's C library, the certificate authorities egress verifies the systems outside with, and
-# no shell, package manager or other program an intruder could use. Its tag moves with Debian's
-# updates, so it is fixed by its digest, the one that joins every processor's image.
-FROM gcr.io/distroless/cc-debian13@sha256:d3060f1f46d2e4b2e11b5dfc1244df4402ec9f3e3cc2ecca5eae6bd1ee76890a AS minimal
+# Debian 13's C library, and no shell, package manager or other program an intruder could use. Its
+# tag moves with Debian's updates, so it is fixed by its digest, the one that joins every
+# processor's image.
+FROM gcr.io/distroless/cc-debian13@sha256:d3060f1f46d2e4b2e11b5dfc1244df4402ec9f3e3cc2ecca5eae6bd1ee76890a AS distroless
 
-# Every unit but sandbox runs as an unprivileged user, with nothing but its binary and `listening`.
+# It brings the public certificate authorities, emptied here: the PostgreSQL client of conductor and
+# vault trusts the system's beside the installation's own, so with them a certificate a public
+# authority signed would pass for the database's.
+FROM distroless AS minimal
+COPY <<EOF /etc/ssl/certs/ca-certificates.crt
+EOF
+
+# Every unit but sandbox runs as an unprivileged user, with nothing but its binary, `listening` and
+# what it reaches with.
 FROM minimal AS runtime
 COPY --from=listening-build /out/listening /usr/local/bin/listening
 USER 10001:10001
@@ -55,7 +63,10 @@ COPY --from=build /out/vault /usr/local/bin/vault
 ENTRYPOINT ["vault"]
 CMD ["serve"]
 
+# egress reaches model providers over TLS, verified against the public certificate authorities, so
+# its image alone carries them.
 FROM runtime AS egress
+COPY --from=distroless /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /out/egress /usr/local/bin/egress
 ENTRYPOINT ["egress"]
 
