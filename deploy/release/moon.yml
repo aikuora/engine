@@ -17,6 +17,7 @@ tasks:
       - '/contracts/external/*'
       - '/.github/workflows/release*.yml'
       - '/release-please-config.json'
+      - '/crates/link/src/lib.rs'
 
   typecheck:
     command: 'pnpm exec tsc --noEmit -p tsconfig.json'

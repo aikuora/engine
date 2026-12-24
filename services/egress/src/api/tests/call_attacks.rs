@@ -235,6 +235,7 @@ async fn a_header_the_tool_tries_to_set_sends_nothing() {
         "Host",
         "Content-Length",
         "Idempotency-Key",
+        "User-Agent",
         "X-HTTP-Method-Override",
         "Range",
     ];
@@ -248,7 +249,7 @@ async fn a_header_the_tool_tries_to_set_sends_nothing() {
 
 /// External calls attack 5, on egress's side: whatever headers `sandbox`'s request to egress
 /// carries, the call leaves with the ones egress writes: the credential, the notes API's host, the
-/// length of the facts and the step as its idempotency key, and no other; and with its approved
+/// length of the facts, the step as its idempotency key and the engine's name, and no other; and with its approved
 /// facts as its body, however the tool spaced them.
 #[tokio::test]
 async fn the_headers_egress_controls_are_written_by_egress_whatever_its_caller_sends() {
@@ -261,6 +262,7 @@ async fn the_headers_egress_controls_are_written_by_egress_whatever_its_caller_s
         ("idempotency-key", "forged"),
         ("x-http-method-override", "DELETE"),
         ("range", "bytes=0-1"),
+        ("user-agent", "forged"),
     ] {
         forged.insert(name, value.parse().unwrap());
     }
@@ -293,13 +295,12 @@ async fn the_headers_egress_controls_are_written_by_egress_whatever_its_caller_s
         ("content-length", length),
         ("idempotency-key", STEP.to_owned()),
         ("content-type", "application/json".to_owned()),
+        ("user-agent", link::USER_AGENT.to_owned()),
+        // What the HTTP client writes: it takes any kind of answer.
+        ("accept", "*/*".to_owned()),
     ];
-    for (name, value) in &expected {
-        assert_eq!(received.headers.get(*name), Some(value), "{name}");
-    }
-    for name in ["x-http-method-override", "range"] {
-        assert!(!received.headers.contains_key(name), "{name}");
-    }
+    let expected = expected.map(|(name, value)| (name.to_owned(), value));
+    assert_eq!(received.headers, BTreeMap::from(expected));
     assert_eq!(seen.recorded.len(), 1);
     assert_eq!(
         seen.recorded[0]["body"],

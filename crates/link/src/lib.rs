@@ -38,6 +38,10 @@ pub const DEFAULT_ANSWER_LIMIT_BYTES: usize = 1024 * 1024;
 /// How long one exchange may take, connecting included: a call still unanswered after it has
 /// failed, so whoever waits on a call sent through `link` waits no longer than this.
 pub const CALL_TIME_LIMIT: Duration = Duration::from_secs(30);
+/// The `User-Agent` of every request that leaves the engine without one of its own: some systems,
+/// GitHub's API among them, refuse a request with none. It names the engine alone, never a project.
+/// The release writes its version here.
+pub const USER_AGENT: &str = "aikuora-engine/0.0.0"; // x-release-please-version
 /// The header that names one request however often it is sent, so a system that keeps it applies
 /// that request once.
 const IDEMPOTENCY_KEY: &str = "idempotency-key";
@@ -181,13 +185,14 @@ fn client_builder() -> reqwest::ClientBuilder {
 
 impl Link {
     /// A client of `base`, such as `https://notes.acme.example`, trusting the system's
-    /// certificate store over https.
+    /// certificate store over https. Its requests carry `USER_AGENT`, unless they name their own.
     ///
     /// # Errors
     ///
     /// When `base` is not an http or https URL, or the HTTP client cannot be built.
     pub fn new(base: &str) -> Result<Self, ClientError> {
-        Self::built(base_url(base)?, with_tls(client_builder())?)
+        let builder = client_builder().user_agent(USER_AGENT);
+        Self::built(base_url(base)?, with_tls(builder)?)
     }
 
     /// A client of `base` built by `builder`, reading answers of at most the default limit.

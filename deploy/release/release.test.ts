@@ -238,6 +238,20 @@ test("every job of a release waits for the repository's variable", () => {
   }
 });
 
+test("the release writes its version in the name egress sends", () => {
+  const config = read<{ packages: Record<string, { "extra-files": string[] }> }>(
+    ROOT,
+    "release-please-config.json",
+  );
+  const marked = config.packages["."]?.["extra-files"].map((path) =>
+    readFileSync(join(ROOT, path), "utf8").match(
+      /"aikuora-engine\/\d+\.\d+\.\d+".*x-release-please-version/g,
+    ),
+  );
+  assert.equal(marked?.length, 1);
+  assert.equal(marked[0]?.length, 1);
+});
+
 test("build.ts refuses a name that is no image of the engine, before it builds", () => {
   const script = join(import.meta.dirname, "build.ts");
   assert.throws(
