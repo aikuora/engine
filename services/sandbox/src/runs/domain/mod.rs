@@ -10,8 +10,8 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use protocol::{RequestClaims, is_sha256, is_uuid};
 pub use script::{
-    AskedTool, ENGINE_CHANGED, Moment, REFUSED_MAX, SCRIPT_LIMITS, SCRIPTS_AT_ONCE, Script,
-    ScriptEnded, ScriptLimits, ScriptRun, ScriptStop, ScriptTool, ToolDecision,
+    AskedTool, Moment, REFUSED_MAX, SCRIPT_LIMITS, SCRIPTS_AT_ONCE, Script, ScriptEnded,
+    ScriptLimits, ScriptRun, ScriptStop, ScriptTool, ToolDecision,
 };
 use serde_json::{Map, Value};
 
@@ -226,6 +226,8 @@ pub enum Outcome {
     Failed,
     Waiting,
     Diverged,
+    /// A script's component is not kept, or no longer runs in this engine.
+    EngineChanged,
 }
 
 impl Outcome {
@@ -236,6 +238,7 @@ impl Outcome {
             Self::Failed => "failed",
             Self::Waiting => "waiting",
             Self::Diverged => "diverged",
+            Self::EngineChanged => "engine_changed",
         }
     }
 }

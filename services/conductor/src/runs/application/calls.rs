@@ -225,7 +225,8 @@ async fn save(
     let opened = governor.open_approval(work, project, opening).await?;
     store.wait_for(work, &step, &opened.approval).await?;
     if let Some((session, session_step)) = &held.session {
-        let waits = (sequence, &opened.approval, &opened.tree);
+        let place = held.place(sequence);
+        let waits = (place.as_str(), &opened.approval, &opened.tree);
         sessions
             .run_waits(work, project, (session, session_step), waits)
             .await?;

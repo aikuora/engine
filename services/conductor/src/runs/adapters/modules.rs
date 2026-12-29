@@ -16,7 +16,8 @@ use crate::ids::{PersonId, ProjectId, RunId, StepId, VersionId};
 use crate::platform::Platform;
 use crate::record::{
     EntryKind, Refused, call_facts, record_attempt, record_call_refused, record_caller_refused,
-    record_refusal, record_refused, record_started, step_answer,
+    record_event_in, record_refusal, record_refused, record_started, record_system_refused,
+    step_answer,
 };
 
 use super::super::domain::{CallFacts, Refusal, RunState};
@@ -103,9 +104,29 @@ impl RunRecorder for Platform {
         work: &mut Work,
         project: &ProjectId,
         started: Acting<'_>,
+        counted: bool,
     ) -> Result<(), StoreError> {
         let ports = (&self.record, &self.metering);
-        record_started(ports, work, project, started).await
+        record_started(ports, work, project, started, counted).await
+    }
+
+    async fn record_ended(
+        &self,
+        work: &mut Work,
+        project: &ProjectId,
+        (run, state): (&RunId, RunState),
+    ) -> Result<(), StoreError> {
+        let finished = (run, EntryKind::RunFinished);
+        record_event_in(&self.record, work, project, finished, Some(state.as_str())).await
+    }
+
+    async fn record_system_refused(
+        &self,
+        work: &mut Work,
+        project: &ProjectId,
+        refused: (&RunId, &[String]),
+    ) -> Result<(), StoreError> {
+        record_system_refused(&self.record, work, project, refused).await
     }
 
     async fn record_attempt(
@@ -122,14 +143,14 @@ impl RunRecorder for Platform {
     async fn record_refused(
         &self,
         project: &ProjectId,
-        person: &PersonId,
+        (person, run): (&PersonId, Option<&RunId>),
         reason: &str,
     ) -> Result<(), StoreError> {
         let refused = Refused {
             kind: EntryKind::ToolCallRefused,
             person,
             reason,
-            run: None,
+            run,
             version: None,
         };
         record_refused(&self.record, project, refused).await

@@ -1004,6 +1004,43 @@
           "anthropic"
         ]
       },
+      "ScriptCall": {
+        "type": "object",
+        "description": "A tool a script called, without its input or its output.",
+        "required": [
+          "tool",
+          "state",
+          "start",
+          "duration_ms"
+        ],
+        "properties": {
+          "duration_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "start": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "description": "Its run's `queued`, `running`, `waiting`, `succeeded`, `failed`, `diverged`, `rejected` or\n`expired`; `refused` when it started none."
+          },
+          "tool": {
+            "type": "string"
+          }
+        },
+        "examples": [
+          {
+            "duration_ms": 95,
+            "start": "2026-12-21T10:00:04Z",
+            "state": "succeeded",
+            "tool": "list_notes"
+          }
+        ]
+      },
       "Sealing": {
         "type": "object",
         "description": "The project's public key to seal a provider's client secret for, its id, and the one-use ticket to seal it with, which replaces any earlier ticket of that provider.",
@@ -1123,6 +1160,14 @@
               {
                 "steps": [
                   {
+                    "calls": [
+                      {
+                        "duration_ms": 95,
+                        "start": "2026-12-21T10:00:04Z",
+                        "state": "succeeded",
+                        "tool": "list_notes"
+                      }
+                    ],
                     "duration_ms": 2010,
                     "error_code": null,
                     "finish": null,
@@ -1134,7 +1179,7 @@
                     "start": "2026-12-21T10:00:03Z",
                     "state": "succeeded",
                     "tokens": null,
-                    "tool": "add_note"
+                    "tool": "run_script"
                   }
                 ],
                 "turn": 1
@@ -1206,9 +1251,20 @@
           "finish",
           "tool",
           "run_state",
-          "error_code"
+          "error_code",
+          "calls"
         ],
         "properties": {
+          "calls": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/ScriptCall"
+            },
+            "description": "For a script, each tool it called, in its order."
+          },
           "duration_ms": {
             "type": [
               "integer",
@@ -1292,6 +1348,7 @@
         },
         "examples": [
           {
+            "calls": null,
             "duration_ms": 1830,
             "error_code": null,
             "finish": "tool_calls",
@@ -1366,6 +1423,7 @@
           {
             "steps": [
               {
+                "calls": null,
                 "duration_ms": 420,
                 "error_code": "rate_limited",
                 "finish": null,

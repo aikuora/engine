@@ -10,13 +10,17 @@ mod ports;
 mod tests;
 
 pub use adapters::http::platform_router;
-pub use adapters::postgres::{PgRuns, names_of};
+pub use adapters::postgres::PgRuns;
+pub use adapters::rows::names_of;
+pub use adapters::scripts::script_sha256_of;
 pub use adapters::work::internal_router;
 pub use application::{
     allow_step, call_of, end_step, fail, hold_person, mark_step, person_in, person_of,
-    request_session_tool_call, running_tool, session_run, session_runs, step_of,
+    request_session_script, request_session_tool_call, running_tool, session_run, session_runs,
+    session_script_calls, step_of,
 };
 pub use domain::{
-    CallFacts, Refusal, RunCall, RunState, Sent, Step, StepState, canonical, holds_nul, judge,
+    CallFacts, ENGINE_CHANGED, NewScript, RUN_SCRIPT, Refusal, RunCall, RunState, ScriptCall, Sent,
+    Step, StepState, canonical, holds_nul, judge,
 };
 pub use ports::{Pending, Sessions};

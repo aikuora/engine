@@ -474,7 +474,7 @@
             "description": "Stored: the run ended, or, for `waiting`, waits for its call's approval or is queued again once that came."
           },
           "400": {
-            "description": "The result is not valid: an unknown outcome, or an output over its limit.",
+            "description": "The result is not valid: an unknown outcome, an output over its limit, or a function of the system that is no name.",
             "content": {
               "application/json": {
                 "schema": {
@@ -504,7 +504,269 @@
             }
           },
           "409": {
-            "description": "The run is not running, or it reports `waiting` with no call that waits for its approval.",
+            "description": "The run is not running, or it reports `waiting` with no call that waits for its approval, or, for a script, before its component is kept.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "project": []
+          }
+        ]
+      }
+    },
+    "/internal/v1/projects/{project_id}/runs/{run_id}/script-calls": {
+      "post": {
+        "summary": "Answers a tool a running script asks to call, by its place among the script's calls: `going` once\nits run is queued, for the person the script acts for, when the tool is one its agent offered and\nevery endpoint it uses has a Grant that applies, and while that run goes on; `wait` while it waits\nfor its approval, which ends the script's attempt; `returned` or `failed` once it ended, or for a\ncall refused; `diverged` for a call that differs from the one saved at its place. The same call\nasked again starts nothing. A refusal is recorded with the person, within the record's cap.",
+        "operationId": "askTool",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AskedTool"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "How the tool goes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolDecision"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The tool's input is over its limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No key, or one that is no caller's and not of a project key's form.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Another caller's key: `sandbox`'s, `egress`'s, or another project's own key, which is any key of a project key's form but this project's.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No such script is running.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "project": []
+          }
+        ]
+      }
+    },
+    "/internal/v1/projects/{project_id}/runs/{run_id}/script-component": {
+      "get": {
+        "summary": "The component kept for a running script, which it goes on with once its SHA-256 is the one the\nscript's work names.",
+        "operationId": "scriptComponent",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The component's bytes.",
+            "content": {
+              "application/wasm": {}
+            }
+          },
+          "401": {
+            "description": "No key, or one that is no caller's and not of a project key's form.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Another caller's key: `sandbox`'s, `egress`'s, or another project's own key, which is any key of a project key's form but this project's.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such script is running, or none is kept for it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "project": []
+          }
+        ]
+      },
+      "put": {
+        "summary": "Keeps the component a running script began with, so it may wait and go on after an update of the\nengine: only the one whose SHA-256 the script's first hand-out fixed, and never in place of one\nkept. It is removed once no unfinished script of the project needs it.",
+        "operationId": "keepScriptComponent",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The component's bytes, at most 64 MiB.",
+          "content": {
+            "application/wasm": {}
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Kept."
+          },
+          "400": {
+            "description": "The component's bytes could not be read whole, as when the connection dropped while they were sent; nothing is kept.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No key, or one that is no caller's and not of a project key's form.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Another caller's key: `sandbox`'s, `egress`'s, or another project's own key, which is any key of a project key's form but this project's.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No such script is running, or it began with another component.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The component is larger than 64 MiB.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The body is not `application/wasm`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -592,7 +854,7 @@
     },
     "/internal/v1/projects/{project_id}/work": {
       "post": {
-        "summary": "Hands out one queued run, once, and marks it running, with its version and the SHA-256 of the\ncomponent that version's build kept, which is the only component its tool may run from.",
+        "summary": "Hands out one queued run, once, and marks it running, with its version and the SHA-256 of the\ncomponent that version's build kept, which is the only component its tool may run from. A script\nis handed out only when the request names the component its `sandbox` runs new ones on, with the\none it first ran on, which is the only one it goes on with.",
         "operationId": "handOutWork",
         "parameters": [
           {
@@ -780,6 +1042,38 @@
             "body": "{\"text\":\"hello\"}",
             "endpoint": "notes.create",
             "sequence": 1
+          }
+        ]
+      },
+      "AskedTool": {
+        "type": "object",
+        "description": "A tool a script asks to call, by its place among the script's calls. Asked again, it is the same\ncall.",
+        "required": [
+          "sequence",
+          "tool",
+          "input"
+        ],
+        "properties": {
+          "input": {
+            "type": "string",
+            "description": "A JSON object, at most 65,536 bytes of UTF-8.",
+            "maxLength": 65536
+          },
+          "sequence": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "tool": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "input": "{\"page\":1}",
+            "sequence": 1,
+            "tool": "list_notes"
           }
         ]
       },
@@ -1031,7 +1325,8 @@
               "succeeded",
               "failed",
               "waiting",
-              "diverged"
+              "diverged",
+              "engine_changed"
             ]
           },
           "output": {
@@ -1044,7 +1339,7 @@
             "items": {
               "type": "string"
             },
-            "description": "The functions of the system a script asked for and was refused, by name.",
+            "description": "The functions of the system a script asked for and was refused, by name, each at most 128\ncharacters of ASCII with no space.",
             "maxItems": 16
           },
           "run_micros": {
@@ -1124,9 +1419,14 @@
           "tools",
           "unix_seconds",
           "seed",
-          "component_sha256"
+          "component_sha256",
+          "component_kept"
         ],
         "properties": {
+          "component_kept": {
+            "type": "boolean",
+            "description": "Whether `conductor` keeps that component: while it does not, it takes no end of an attempt\nthat waits."
+          },
           "component_sha256": {
             "type": "string",
             "description": "The SHA-256 of the component it first ran on, in lowercase hexadecimal: the only one it goes\non with.",
@@ -1159,6 +1459,7 @@
         "additionalProperties": false,
         "examples": [
           {
+            "component_kept": false,
             "component_sha256": "9f2c1d0e8b7a6f5e4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f10",
             "seed": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
             "text": "len(list_notes(page=1))",
@@ -1172,6 +1473,46 @@
               }
             ],
             "unix_seconds": 1798545600
+          }
+        ]
+      },
+      "ToolDecision": {
+        "type": "object",
+        "description": "How a tool a script called goes: its run goes on, waits for an approval, which ends the script's\nattempt, returned its output, or failed or was refused, for the reason in `output`; or the call\ndiffers from the one saved at its sequence, which ends the script.",
+        "required": [
+          "decision"
+        ],
+        "properties": {
+          "decision": {
+            "type": "string",
+            "enum": [
+              "going",
+              "wait",
+              "returned",
+              "failed",
+              "diverged"
+            ]
+          },
+          "output": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "With `returned` and `failed` alone."
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "decision": "going"
+          },
+          {
+            "decision": "returned",
+            "output": "[{\"id\":1}]"
+          },
+          {
+            "decision": "failed",
+            "output": "list_notes has no Grant"
           }
         ]
       },
@@ -1246,6 +1587,7 @@
             "input": {},
             "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
             "script": {
+              "component_kept": false,
               "component_sha256": "9f2c1d0e8b7a6f5e4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f10",
               "seed": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
               "text": "len(list_notes(page=1))",

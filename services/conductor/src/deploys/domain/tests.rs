@@ -275,6 +275,29 @@ fn malformed_agents_models_and_providers_are_refused_naming_the_reason() {
 }
 
 #[test]
+fn an_agent_with_scripts_offers_no_tool_a_script_cannot_call() {
+    for (tool, why) in [
+        ("run_script", "is the name its scripts run by"),
+        ("import", "is a word Python reserves"),
+    ] {
+        let mut named = agent();
+        named["tools"][0]["name"] = json!(tool);
+        named["agents"][0]["tools"] = json!([tool]);
+        assert!(parsed(&named).is_ok(), "{}", refusal(&named));
+        named["agents"][0]["scripts"] = json!(true);
+        let refused = refusal(&named);
+        assert!(
+            refused.contains(&format!("tool `{tool}` {why}")),
+            "{refused}"
+        );
+    }
+    let mut scripted = agent();
+    assert!(!parsed(&scripted).unwrap().agents[0].scripts);
+    scripted["agents"][0]["scripts"] = json!(true);
+    assert!(parsed(&scripted).unwrap().agents[0].scripts);
+}
+
+#[test]
 fn two_providers_models_or_agents_with_one_name_are_refused_naming_it() {
     for list in ["providers", "models", "agents"] {
         let mut twice = agent();

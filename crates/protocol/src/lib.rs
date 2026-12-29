@@ -72,7 +72,13 @@ use utoipa::openapi::schema::{Object, ObjectBuilder, Type};
 const METHODS: [&str; 5] = ["GET", "POST", "PUT", "PATCH", "DELETE"];
 /// How a run's attempt may end: its tool returned or failed, a call waits for its approval, or a
 /// replayed call differs from the step saved at its sequence.
-pub const OUTCOMES: [&str; 4] = ["succeeded", "failed", "waiting", "diverged"];
+pub const OUTCOMES: [&str; 5] = [
+    "succeeded",
+    "failed",
+    "waiting",
+    "diverged",
+    "engine_changed",
+];
 
 /// The schema of a string that holds one of `values`, for a field whose values the receiving unit
 /// checks itself.
@@ -190,7 +196,8 @@ pub struct Recorded {
             "tools": [{"name": "list_notes", "fields": ["page"], "description": "Lists the notes."}],
             "unix_seconds": 1_798_545_600,
             "seed": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
-            "component_sha256": "9f2c1d0e8b7a6f5e4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f10"
+            "component_sha256": "9f2c1d0e8b7a6f5e4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f10",
+            "component_kept": false
         }
     })
 ))]
@@ -241,10 +248,28 @@ pub struct RunResult {
     /// The attempt's time in `sandbox`, from taking the run to its end, its start included; for a
     /// script, without its waits for the tools it called.
     pub run_micros: u64,
-    /// The functions of the system a script asked for and was refused, by name.
+    /// The functions of the system a script asked for and was refused, by name, each at most 128
+    /// characters of ASCII with no space.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schema(max_items = 16)]
     pub refused: Vec<String>,
+}
+
+/// The most functions a result names as refused, and the longest name of one.
+const REFUSED_MAX: usize = 16;
+const REFUSED_NAME_MAX_BYTES: usize = 128;
+
+impl RunResult {
+    /// Whether what it says was refused is within the contract, which its reader checks before it
+    /// keeps it.
+    #[must_use]
+    pub fn names_what_was_refused(&self) -> bool {
+        self.refused.len() <= REFUSED_MAX
+            && self.refused.iter().all(|name| {
+                (1..=REFUSED_NAME_MAX_BYTES).contains(&name.len())
+                    && name.bytes().all(|byte| byte.is_ascii_graphic())
+            })
+    }
 }
 
 /// Whether `text` is a UUID in the 8-4-4-4-12 hexadecimal form, in any case, as every id in the
@@ -464,6 +489,8 @@ mod tests {
         round_trip::<ScriptTool>("internal/work.openapi.json", "ScriptTool").unwrap();
         round_trip::<RunResult>("internal/work.openapi.json", "RunResult").unwrap();
         round_trip::<AskedCall>("internal/work.openapi.json", "AskedCall").unwrap();
+        round_trip::<AskedTool>("internal/work.openapi.json", "AskedTool").unwrap();
+        round_trip::<ToolDecision>("internal/work.openapi.json", "ToolDecision").unwrap();
         round_trip::<CallDecision>("internal/work.openapi.json", "CallDecision").unwrap();
         let outbound = "internal/outbound.openapi.json";
         round_trip::<OidcProviderRequest>(outbound, "OidcProviderRequest").unwrap();
@@ -508,7 +535,7 @@ mod tests {
         let outcome = serde_json::to_value(RunResult::schema()).unwrap();
         assert_eq!(
             outcome["properties"]["outcome"]["enum"],
-            serde_json::json!(["succeeded", "failed", "waiting", "diverged"])
+            serde_json::json!(OUTCOMES)
         );
         let decision = serde_json::to_value(CallDecision::schema()).unwrap();
         assert_eq!(

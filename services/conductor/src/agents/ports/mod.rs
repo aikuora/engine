@@ -2,9 +2,11 @@
 //! are kept, where live text goes, the newest version's agents, the provider's key, the record of
 //! model steps, the tool calls of runs, `egress`'s model calls, and a clock to wait on.
 
+mod trace;
+
 use std::future::Future;
 
-use protocol::{ModelCallRequest, ModelClaims, ModelLine, ModelProvider, Tool};
+use protocol::{ModelCallRequest, ModelClaims, ModelLine, ModelProvider, ScriptTool, Tool};
 use serde_json::Value;
 
 use crate::database::{StoreError, Work};
@@ -12,6 +14,8 @@ use crate::identity::{ActingError, Caller};
 use crate::ids::{AgentSessionId, PersonId, ProjectId};
 
 use super::domain::{AgentSpec, Event, Kept, KeptAttempt, ModelStep, SessionState, ToolStep};
+
+pub use trace::{CallTrace, ModelTrace, RunTrace, ToolTrace, Traces};
 
 /// A turn held under a lease: its project, its session, and the lease that fences its writes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -278,6 +282,8 @@ pub enum ToolRun {
         succeeded: bool,
         output: Option<String>,
     },
+    /// Run again, it asked for something else than before, so it stopped.
+    Diverged { output: Option<String> },
     /// The person who asked rejected a call of its run, so nothing was sent.
     Rejected,
     /// A call's approval expired before the person who asked answered it, so nothing was sent.
@@ -292,6 +298,15 @@ pub trait Tools: Sync {
         &self,
         project: &ProjectId,
         call: (&str, &Value),
+        step: (&AgentSessionId, &ToolStep),
+    ) -> impl Future<Output = Result<Option<ToolRun>, StoreError>> + Send;
+
+    /// Asks for the script `text` the session step `step` wrote, once, for the person of its
+    /// session, which may call `tools`; `None` when the session has no person.
+    fn request_script(
+        &self,
+        project: &ProjectId,
+        script: (&str, &[ScriptTool]),
         step: (&AgentSessionId, &ToolStep),
     ) -> impl Future<Output = Result<Option<ToolRun>, StoreError>> + Send;
 }
@@ -332,52 +347,6 @@ pub trait Models: Sync {
         &self,
         request: &ModelCallRequest,
     ) -> impl Future<Output = Result<Self::Lines, AskError>> + Send;
-}
-
-/// A model step as the trace shows it: never its content.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ModelTrace {
-    pub step: String,
-    /// `open`, `answered`, `failed`, `uncertain` or `refused`.
-    pub state: &'static str,
-    pub start: String,
-    pub duration_ms: Option<i64>,
-    pub provider: ModelProvider,
-    pub model: String,
-    /// The tokens metered for it, by kind.
-    pub tokens: Vec<(String, i64)>,
-    pub finish: Option<String>,
-    /// The failure's code, or why the record refused it.
-    pub error_code: Option<String>,
-}
-
-/// A tool call as the trace shows it: never its input or output.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ToolTrace {
-    pub step: String,
-    pub tool: String,
-    /// `called`, `waiting`, `succeeded` or `failed`.
-    pub state: String,
-    pub start: String,
-    pub duration_ms: Option<i64>,
-    pub error_code: Option<String>,
-}
-
-/// What the trace reads of the other modules: the record's model steps with what metering keeps
-/// of them, and the state of each run a step started.
-pub trait Traces: Sync {
-    fn model_steps(
-        &self,
-        project: &ProjectId,
-        session: &AgentSessionId,
-    ) -> impl Future<Output = Result<Vec<ModelTrace>, StoreError>> + Send;
-
-    /// Each run a step of the session started, by its session step, with its state.
-    fn run_states(
-        &self,
-        project: &ProjectId,
-        session: &AgentSessionId,
-    ) -> impl Future<Output = Result<Vec<(String, &'static str)>, StoreError>> + Send;
 }
 
 /// What a turn waits on.

@@ -255,6 +255,7 @@ fn script(run_id: &str) -> Handed {
             seed: [0; 32],
         },
         component_sha256: "component".to_owned(),
+        component_kept: true,
     })
 }
 

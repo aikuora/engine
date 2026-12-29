@@ -27,7 +27,7 @@ const SESSION: &str = "2c9d4e1f-7a3b-4c5d-8e6f-1a2b3c4d5e6f";
 /// Takes one queued run of `project`, in a transaction of its own: the run taken, if any.
 async fn claim(runs: &PgRuns, project: &ProjectId) -> Option<RunId> {
     let mut work = runs.begin(project).await.unwrap();
-    let claimed = runs.claim(&mut work, project).await.unwrap();
+    let claimed = runs.claim(&mut work, project, true).await.unwrap();
     work.commit().await.unwrap();
     claimed.map(|(work, _)| work.run)
 }
@@ -83,7 +83,7 @@ impl Sessions for Told {
         _work: &'a mut Work,
         _project: &'a ProjectId,
         _step: (&'a AgentSessionId, &'a str),
-        _waits: (u32, &'a ApprovalId, &'a InterfaceTree),
+        _waits: (&'a str, &'a ApprovalId, &'a InterfaceTree),
     ) -> Pending<'a, ()> {
         Box::pin(std::future::ready(Ok(())))
     }
@@ -116,6 +116,7 @@ fn succeeded() -> Finish<'static> {
         output: "{}",
         startup_micros: 1,
         run_micros: 2,
+        refused: &[],
     }
 }
 

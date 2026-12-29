@@ -1,6 +1,6 @@
 // The notes project: the connector `notes`, with a bearer credential, a write that creates a note
-// and a read that lists them; the tools `add_note` and `list_notes`; and the agent `assistant` on a
-// model of the provider `anthropic`. These are the names the test model provider answers by
+// and a read that lists them; the tools `add_note` and `list_notes`; and the agent `assistant`, which
+// writes scripts, on a model of the provider `anthropic`. These are the names the test model provider answers by
 // default.
 import type { ProjectManifest } from "../generated/project.ts";
 
@@ -54,6 +54,7 @@ export const manifest: ProjectManifest = {
       instructions: "You keep the user's notes: add one with add_note, list them with list_notes.",
       model: "standard",
       tools: ["add_note", "list_notes"],
+      scripts: true,
     },
   ],
 };

@@ -35,7 +35,7 @@ export interface Agents {
 }
 
 /** An answer the model gives whole, with a usage of its own, kept as reported. */
-function whole(run: Agents, answer: Answer): Answer {
+export function whole(run: Agents, answer: Answer): Answer {
   const n = run.reported.length + 1;
   const usage = {
     input_tokens: 1000 + n * 10,
@@ -47,7 +47,8 @@ function whole(run: Agents, answer: Answer): Answer {
   return { ...answer, usage };
 }
 
-const choose = (tool: string, input: unknown): Answer => ({ choices: [{ tool, input }] });
+/** An answer that chooses `tool` with `input`. */
+export const choose = (tool: string, input: unknown): Answer => ({ choices: [{ tool, input }] });
 
 /** SQL in conductor's database, for the record's rows of `run`'s project. */
 function sql(run: Agents, statement: string): Promise<string> {

@@ -11,14 +11,15 @@
 // their person, until both admins approve it. Throughout, the operator follows the feed, its stream
 // cut and resumed (`feed.ts`). An invitation project is then governed through Dex's login form.
 // Then come the walls (`walls.ts`), a client reconnecting, `conductor` and `egress` lost mid-answer
-// (`agents.ts`), the metering (`usage.ts`), each project's process attacking its walls
+// (`agents.ts`), a script that waits while `sandbox` starts again (`scripts.ts`), the metering (`usage.ts`), each project's process attacking its walls
 // (`attacks.ts`) and both keys revoked. Two searches close it: for every
 // secret, governance tokens, codes, verifiers and the engine's client assertions among them, in
 // every log, row, answer, prompt and event (`search.ts`); and for any note text, message, model
 // answer, prompt, issuer, subject or email in the feed's events and the operation API's answers.
 // Each step is a test of its own, named for the user it acts as, going on from where the one before
 // left the stack. With AIKUORA_E2E_MEASURE=1 it also measures the time added per tool call and the
-// queue's wait (`latency.ts`), and an event's arrival on an open stream, an exchange, 50 writes at
+// queue's wait (`latency.ts`), alone and beside another project's scripts at their limits
+// (`beside.ts`), and an event's arrival on an open stream, an exchange, 50 writes at
 // once, a component compiled again and the stack's start (`measure.ts`), written to
 // target/e2e/flows. `moon run repo:e2e` runs it; it needs Docker.
 import { createHash, randomBytes } from "node:crypto";
@@ -32,6 +33,7 @@ import type { Agents } from "./agents.ts";
 import { TestApp } from "./app.ts";
 import type { DexClient, DexUser } from "./app.ts";
 import { attacked, flooded, nothingRefused } from "./attacks.ts";
+import { GREEDY_MODEL, beside, greedy, sessionsOf } from "./beside.ts";
 import type { Fixture } from "./bundle.ts";
 import { Platform, notesIn, notesWith, text } from "./calls.ts";
 import { Follower, paged } from "./feed.ts";
@@ -67,6 +69,7 @@ import { arrivals, exchanges, recompiles, writes } from "./measure.ts";
 import { TestModel } from "./model.ts";
 import { waitsWithItsTree } from "./notes.ts";
 import { dex, teamIssuer } from "./providers.ts";
+import { MARK, aScriptWaitsAndGoesOn } from "./scripts.ts";
 import { sealed } from "./seal.ts";
 import {
   TOKEN,
@@ -170,8 +173,8 @@ interface Run {
   /** When the stack started to start, and how long `run.sh up` took. */
   started: { at: Date; upMs: number };
   project?: string;
-  /** The invitation project, its deploy credential and what its last deploy sent. */
-  invited?: { project: string; credential: string };
+  /** The invitation project, its deploy credential and its project admin. */
+  invited?: { project: string; credential: string; admin: Governor };
   admins?: Admins;
   /** The deploy credential naming no one, which CI would use. */
   unnamed?: string;
@@ -468,10 +471,37 @@ async function personalOf(run: Run): Promise<Sought[]> {
     ...each("message", messages),
     ...each("model answer", answered),
     ...each("prompt", prompts),
+    ...each("script", [MARK]),
     ...each("issuer", [run.dex.issuer, run.team.issuer]),
     ...each("subject", [...people.split("\n"), ...run.subjects]),
     ...each("email", [run.admin.email, run.visitor.email]),
   ];
+}
+
+/** The invitation project ready to be used: an agent on a model of its own deployed, both keys
+ * entered, and the test app added, with its end user. */
+async function governedApp(run: Run): Promise<TestApp> {
+  const { project, credential, admin } = need(run.invited, "invitation project");
+  const version = await deployed({ platform: run.platform, project, credential }, greedy);
+  expect(version).toMatchObject({ state: "active", changes: [] });
+  const connector = { project, purpose: "connector", name: "notes" } as const;
+  const model = { project, purpose: "model", ...PROVIDER } as const;
+  const entered = await admin.act(
+    { kind: "enter_credential", connector: "notes" },
+    async (act) => ({ sealed: await sealed(run.notesKey, connector, act) }),
+  );
+  expect(entered.status).toBe(200);
+  const asked = { kind: "enter_credential", purpose: "model", provider: PROVIDER } as const;
+  const keyed = await admin.act(asked, async (act) => ({
+    sealed: await sealed(run.modelKey, model, act),
+  }));
+  expect(keyed.status).toBe(200);
+  const { issuer } = run.dex;
+  const added = await admin.act({ kind: "add_app", app: { issuer, client_id: run.testApp.id } });
+  if (added.status !== 200) throw new Error(`adding the app answered ${added.status}`);
+  const app = new TestApp({ platform: run.platform, project, issuer }, run.testApp, run.visitor);
+  app.given(added.data.secret ?? "");
+  return app;
 }
 
 /** Writes `figures` as `name` beside the stack's other measurements, and prints them. */
@@ -900,7 +930,7 @@ describe("flows", () => {
         data: { kind: "approve_changes", state: "performed" },
       });
       expect(await waitingIn(id, admin)).toMatchObject({ changes: [] });
-      on.invited = { project: id, credential };
+      on.invited = { project: id, credential, admin };
     },
   );
 
@@ -924,6 +954,13 @@ describe("flows", () => {
   step("the end user's model still makes a write a note told it to make wait", async (on) => {
     await agents.aWriteStillWaits(talking(on).agents);
   });
+
+  step(
+    "the end user's script waits for its write while sandbox starts again, goes on once approved, and only they read its text",
+    async (on) => {
+      await aScriptWaitsAndGoesOn(talking(on).agents, on.operator);
+    },
+  );
 
   step(
     "the end user's client reconnecting mid-answer gets every durable event once",
@@ -973,6 +1010,22 @@ describe("flows", () => {
       const cold = await measured(run);
       const warm = await measured(run);
       await written("latency.json", { cold, warm });
+    },
+  );
+
+  measure(
+    "measures the same beside another project's scripts at their limits, three rounds of each in turns",
+    async (on) => {
+      const { agents: run } = talking(on);
+      const app = await governedApp(on);
+      const model = new TestModel(on.model.control, GREEDY_MODEL);
+      const sessions = sessionsOf(on.platform, app.project, app);
+      const rounds = [];
+      for (let round = 0; round < 3; round += 1) {
+        const alone = await measured(run);
+        rounds.push({ alone, beside: await beside(sessions, model, () => measured(run)) });
+      }
+      await written("beside.json", rounds);
     },
   );
 

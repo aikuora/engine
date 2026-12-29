@@ -60,6 +60,8 @@ pub struct Script {
     pub moment: Moment,
     /// The SHA-256 of the component it began with, the only one it may go on with.
     pub component_sha256: String,
+    /// Whether `conductor` keeps that component, without which the script may not wait.
+    pub component_kept: bool,
 }
 
 /// A tool a script asks to call: its place among the script's calls, its name, and its input as JSON
@@ -99,6 +101,8 @@ pub enum ScriptStop {
     Refused,
     /// `conductor` could not say how a tool it called ended.
     Lost,
+    /// The component it began with is not kept, or no longer runs in this engine.
+    EngineChanged,
 }
 
 impl ScriptStop {
@@ -119,6 +123,9 @@ impl ScriptStop {
                 "the script asked for a file, a connection or another thing no script has"
             }
             Self::Lost => "it is not known how a tool the script called ended",
+            Self::EngineChanged => {
+                "the engine changed while the script waited, and it cannot go on in this one"
+            }
         }
     }
 
@@ -126,6 +133,7 @@ impl ScriptStop {
         match self {
             Self::Waiting => Outcome::Waiting,
             Self::Diverged => Outcome::Diverged,
+            Self::EngineChanged => Outcome::EngineChanged,
             _ => Outcome::Failed,
         }
     }
@@ -155,10 +163,6 @@ pub struct ScriptRun {
     /// Its own time, without its waits for tools.
     pub own_micros: u64,
 }
-
-/// What a script whose component cannot be had fails with.
-pub const ENGINE_CHANGED: &str =
-    "the engine changed while the script waited, and it cannot go on in this one";
 
 impl Finished {
     /// The end of the script `run`: its output is a JSON object with its `value`, or its `error` and
@@ -247,6 +251,7 @@ mod tests {
             (ScriptStop::Calls, Outcome::Failed),
             (ScriptStop::Refused, Outcome::Failed),
             (ScriptStop::Lost, Outcome::Failed),
+            (ScriptStop::EngineChanged, Outcome::EngineChanged),
         ] {
             assert_eq!(run(ScriptEnded::Stopped(stop)).outcome, outcome);
         }

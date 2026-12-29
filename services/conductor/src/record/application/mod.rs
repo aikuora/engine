@@ -21,7 +21,7 @@ pub use models::{
     record_model_call, record_outcome, session_model_steps,
 };
 pub use outcomes::{record_call_outcome, step_answer};
-pub use walls::record_attempts;
+pub use walls::{record_attempts, record_system_refused};
 
 use crate::database::{StoreError, Work};
 use crate::governance::{Endpoint, ToolName};

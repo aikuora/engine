@@ -2,11 +2,20 @@
 //! the references between them and to tools, their counts and sizes, each refused naming what is
 //! wrong. Models have no count of their own: the manifest's size bounds them.
 
+use crate::runs::RUN_SCRIPT;
+
 use super::check::{at_most, name, shown, twice, unique};
 use super::manifest::{
     AGENT_TOOLS_MAX, AGENTS_MAX, Agent, DESCRIPTION_MAX_CHARS, INSTRUCTIONS_MAX_BYTES, Manifest,
     Model, OUTPUT_MAX, PROVIDERS_MAX, Provider,
 };
+
+/// The words Python reserves that a tool may be named: those in lowercase.
+const PYTHON_KEYWORDS: [&str; 32] = [
+    "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del", "elif",
+    "else", "except", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda",
+    "nonlocal", "not", "or", "pass", "raise", "return", "try", "while", "with", "yield",
+];
 
 /// The longest model id, in characters.
 const MODEL_ID_MAX_CHARS: usize = 128;
@@ -106,6 +115,11 @@ fn check_agent(manifest: &Manifest, agent: &Agent) -> Result<(), String> {
             shown(&agent.model)
         ));
     }
+    check_tools(manifest, agent)
+}
+
+/// Checks the tools `agent` offers, and that its scripts, if it writes any, can call each.
+fn check_tools(manifest: &Manifest, agent: &Agent) -> Result<(), String> {
     if agent.tools.len() > AGENT_TOOLS_MAX {
         return Err(format!(
             "the agent `{}` offers {} tools; at most {AGENT_TOOLS_MAX} are allowed",
@@ -122,8 +136,26 @@ fn check_agent(manifest: &Manifest, agent: &Agent) -> Result<(), String> {
     }
     for offered in &agent.tools {
         offers(manifest, agent, offered)?;
+        if agent.scripts {
+            callable(agent, offered)?;
+        }
     }
     Ok(())
+}
+
+/// Whether a script of `agent` can call the tool named `offered` as a Python function.
+fn callable(agent: &Agent, offered: &str) -> Result<(), String> {
+    let reserved = if offered == RUN_SCRIPT {
+        "is the name its scripts run by"
+    } else if PYTHON_KEYWORDS.contains(&offered) {
+        "is a word Python reserves"
+    } else {
+        return Ok(());
+    };
+    Err(format!(
+        "the agent `{}` has `scripts`, and its tool `{offered}` {reserved}: give the tool another name",
+        agent.name
+    ))
 }
 
 /// Whether `agent` may offer the tool named `offered`: one the manifest declares, with an input.

@@ -6,9 +6,9 @@
 use protocol::{OUTPUT_TOO_LARGE, Returned, ToolError, ToolFailed, ToolResult};
 use serde_json::{Value, json};
 
-use crate::runs::holds_nul;
+use crate::runs::{ENGINE_CHANGED, holds_nul};
 
-use super::events::Event;
+use super::events::{Event, Failure};
 
 /// The most bytes of a tool's output that reach the model.
 pub const RESULT_MAX_BYTES: usize = 64 * 1024;
@@ -74,28 +74,70 @@ impl Ran {
         }
     }
 
-    /// The event that keeps it, for the tool call `tool_call_id`.
-    pub fn event(&self, tool_call_id: &str) -> Event {
-        let (state, output, error) = match self {
-            Self::Returned(output) => (SUCCEEDED, Some(output.clone()), None),
-            Self::Failed(error) => (FAILED, None, Some(error.into())),
-        };
-        Event::ToolResult {
+    /// What a script that ended gives: its value and what it printed, or its error, its line and
+    /// what it printed before it, as the error's parameters.
+    pub fn script_ended(succeeded: bool, output: Option<&str>) -> Self {
+        let output = output.unwrap_or_default();
+        if output == ENGINE_CHANGED {
+            return failed(ENGINE_CHANGED, json!({}));
+        }
+        let value = serde_json::from_str(output).unwrap_or_else(|_| json!({"error": output}));
+        if succeeded {
+            Self::Returned(value)
+        } else {
+            failed("script_failed", value)
+        }
+    }
+
+    /// What a script that asked, run again, for something else than before gives.
+    pub fn diverged() -> Self {
+        failed("diverged", json!({}))
+    }
+
+    /// The event that keeps it, for the script `tool_call_id`.
+    pub fn script_event(&self, tool_call_id: &str) -> Event {
+        let (state, output, error) = self.told();
+        Event::ScriptEnded {
             tool_call_id: tool_call_id.to_owned(),
-            state: state.to_owned(),
+            state,
             output,
             error,
         }
     }
 
-    /// What a kept tool result says, if `event` is one.
+    /// Its state, its output and its error, as an event keeps them.
+    fn told(&self) -> (String, Option<Value>, Option<Failure>) {
+        match self {
+            Self::Returned(output) => (SUCCEEDED.to_owned(), Some(output.clone()), None),
+            Self::Failed(error) => (FAILED.to_owned(), None, Some(error.into())),
+        }
+    }
+
+    /// The event that keeps it, for the tool call `tool_call_id`.
+    pub fn event(&self, tool_call_id: &str) -> Event {
+        let (state, output, error) = self.told();
+        Event::ToolResult {
+            tool_call_id: tool_call_id.to_owned(),
+            state,
+            output,
+            error,
+        }
+    }
+
+    /// What a kept tool result or a script's end says, if `event` is one.
     pub fn of_event(event: &Event) -> Option<(&str, Self)> {
-        let Event::ToolResult {
+        let (Event::ToolResult {
             tool_call_id,
             output,
             error,
             ..
-        } = event
+        }
+        | Event::ScriptEnded {
+            tool_call_id,
+            output,
+            error,
+            ..
+        }) = event
         else {
             return None;
         };
@@ -178,6 +220,32 @@ mod tests {
         assert_eq!(
             serde_json::to_value(ran.result("toolu_01")).unwrap(),
             json!({"choice": "toolu_01", "error": {"code": "not_offered", "parameters": {"tool": "approve"}}})
+        );
+    }
+
+    #[test]
+    fn a_script_gives_its_value_its_own_error_or_that_the_engine_changed() {
+        let output = r#"{"value":3,"printed":""}"#;
+        assert_eq!(
+            Ran::script_ended(true, Some(output)),
+            Ran::Returned(json!({"value": 3, "printed": ""}))
+        );
+        let error = r#"{"error":"NameError: x","line":2,"printed":"a"}"#;
+        assert_eq!(
+            Ran::script_ended(false, Some(error)),
+            failed(
+                "script_failed",
+                json!({"error": "NameError: x", "line": 2, "printed": "a"})
+            )
+        );
+        assert_eq!(
+            Ran::script_ended(false, Some(ENGINE_CHANGED)),
+            failed("engine_changed", json!({}))
+        );
+        let ended = Ran::diverged();
+        assert_eq!(
+            Ran::of_event(&ended.script_event("t1/a1/c1")),
+            Some(("t1/a1/c1", ended.clone()))
         );
     }
 

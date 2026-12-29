@@ -110,6 +110,21 @@ pub trait ComponentSource: Send + Sync {
     fn component(&self, version: &str) -> impl Future<Output = Result<Vec<u8>, PortError>> + Send;
 }
 
+/// The component a script began with, as `conductor` keeps it while the script waits, so it goes on
+/// with it in another build of the engine.
+pub trait ScriptComponents: Send + Sync {
+    /// The bytes kept for the script `run_id`; `None` when none are.
+    fn kept(&self, run_id: &str)
+    -> impl Future<Output = Result<Option<Vec<u8>>, PortError>> + Send;
+
+    /// Has `component` kept for the script `run_id`, which began with it.
+    fn keep(
+        &self,
+        run_id: &str,
+        component: Vec<u8>,
+    ) -> impl Future<Output = Result<(), PortError>> + Send;
+}
+
 /// Where a script runs: a fresh, isolated instance per attempt, within its limits, whose only way out
 /// is the tools `conductor` runs for it.
 pub trait ScriptRuntime: Send + Sync {

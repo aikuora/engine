@@ -1,7 +1,10 @@
 pub mod http;
 mod modules;
 pub mod postgres;
-mod rows;
+pub mod rows;
+pub mod script_rows;
+mod script_work;
+pub mod scripts;
 mod sessions;
 mod steps;
 pub mod work;

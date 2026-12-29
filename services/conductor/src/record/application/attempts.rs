@@ -12,12 +12,14 @@ use super::super::ports::{Meter, NewEntry, RecordStore};
 use super::entry;
 
 /// Records, as part of `work`, that `run` started, once however often it is handed out again,
-/// naming the person it acts for as who asked, and counts its tool call then, for that person.
+/// naming the person it acts for as who asked, and counts its tool call then, for that person, when
+/// it is `counted` as one.
 pub async fn record_started(
     (store, meter): (&impl RecordStore, &impl Meter),
     work: &mut Work,
     project: &ProjectId,
     (run, person): (&RunId, Option<&PersonId>),
+    counted: bool,
 ) -> Result<(), StoreError> {
     let started = NewEntry {
         run: Some(run),
@@ -27,6 +29,9 @@ pub async fn record_started(
     let Some(id) = store.append_once(work, project, started).await? else {
         return Ok(());
     };
+    if !counted {
+        return Ok(());
+    }
     meter
         .execution(work, project, (id, person), Execution::ToolCall)
         .await

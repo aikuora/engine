@@ -16,10 +16,8 @@ use tokio::sync::OnceCell;
 use wasmtime::component::{Component, HasSelf, Linker};
 use wasmtime::{Engine, Store, Trap};
 
-use super::super::domain::{
-    ENGINE_CHANGED, Script as Work, ScriptEnded, ScriptLimits, ScriptRun, ScriptStop,
-};
-use super::super::ports::{PortError, ScriptCalls, ScriptRuntime, Signals};
+use super::super::domain::{Script as Work, ScriptEnded, ScriptLimits, ScriptRun, ScriptStop};
+use super::super::ports::{PortError, ScriptCalls, ScriptComponents, ScriptRuntime, Signals};
 use super::kept::Kept;
 use super::limits::Bounded;
 use host::{Script, ScriptHost, Tool, Waited};
@@ -54,26 +52,36 @@ impl ScriptComponent {
     }
 }
 
-pub struct PythonRuntime {
+/// Where a project's compiled components of scripts are kept: the image's, and apart from it the one
+/// a script of an earlier build of the engine goes on with, so neither replaces the other.
+pub struct KeptScripts {
+    pub current: Kept,
+    pub earlier: Kept,
+}
+
+pub struct PythonRuntime<S> {
     engine: Engine,
     component: ScriptComponent,
-    kept: Kept,
+    kept: KeptScripts,
+    source: S,
     limits: ScriptLimits,
     loaded: OnceCell<Component>,
 }
 
-impl PythonRuntime {
+impl<S: ScriptComponents> PythonRuntime<S> {
     /// The runtime of a project's scripts on `component`, compiled once and kept in `kept`, each
-    /// attempt within `limits`.
+    /// attempt within `limits`; `source` keeps it for a script that waits, and gives back the one a
+    /// script of another build began with.
     pub fn new(
         component: ScriptComponent,
-        kept: Kept,
+        (kept, source): (KeptScripts, S),
         limits: ScriptLimits,
     ) -> Result<Self, wasmtime::Error> {
         Ok(Self {
             engine: super::engine::ticking()?,
             component,
             kept,
+            source,
             limits,
             loaded: OnceCell::new(),
         })
@@ -83,13 +91,76 @@ impl PythonRuntime {
     /// thread while the runs beside it go on.
     async fn loaded(&self) -> Result<Component, PortError> {
         let loading = || async {
-            let (engine, kept) = (self.engine.clone(), self.kept.clone());
+            let (engine, kept) = (self.engine.clone(), self.kept.current.clone());
             let component = self.component.clone();
             tokio::task::spawn_blocking(move || load(&engine, &kept, &component))
                 .await
                 .map_err(|_| not_loaded())?
         };
         self.loaded.get_or_try_init(loading).await.cloned()
+    }
+
+    /// The component of `sha256` an earlier build of the engine ran `run_id` on, from its kept file
+    /// or, once its bytes have that SHA-256, as `conductor` keeps it; `None` when none is kept, or
+    /// this engine cannot run it.
+    async fn earlier(&self, run_id: &str, sha256: &str) -> Result<Option<Component>, PortError> {
+        let (engine, kept) = (self.engine.clone(), self.kept.earlier.clone());
+        if let Some(found) = kept.find(&engine, sha256) {
+            return Ok(Some(found));
+        }
+        let Some(bytes) = self.source.kept(run_id).await? else {
+            return Ok(None);
+        };
+        if crate::digest::sha256(&bytes) != sha256 {
+            return Ok(None);
+        }
+        let sha256 = sha256.to_owned();
+        tokio::task::spawn_blocking(move || kept.compile(&engine, &sha256, &bytes).ok())
+            .await
+            .map_err(|_| not_loaded())
+    }
+
+    /// The component `work` runs on, with a linker of what it may reach: the image's, or the one of
+    /// an earlier build; `None` when that is not to be had, or asks for what this engine lacks.
+    async fn ready<C: ScriptCalls>(
+        &self,
+        work: &Work,
+    ) -> Result<Option<(Component, Linker<ScriptHost<C>>)>, PortError> {
+        let earlier = work.component_sha256 != self.component.sha256;
+        let component = if earlier {
+            let found = self.earlier(&work.run_id, &work.component_sha256).await?;
+            let Some(component) = found else {
+                return Ok(None);
+            };
+            component
+        } else {
+            self.loaded().await?
+        };
+        let mut linker = Linker::new(&self.engine);
+        let ready =
+            host::add_to_linker::<_, HasSelf<_>>(&mut linker, |host: &mut ScriptHost<C>| host)
+                .and_then(|()| system::link(&self.engine, &mut linker, &component));
+        if earlier {
+            let runs = ready.is_ok()
+                && linker
+                    .instantiate_pre(&component)
+                    .is_ok_and(|script| host::ScriptPre::new(script).is_ok());
+            return Ok(runs.then_some((component, linker)));
+        }
+        ready.map_err(|_| not_loaded())?;
+        Ok(Some((component, linker)))
+    }
+
+    /// Has the image's component kept for the script `work`, which waits, unless `conductor` keeps
+    /// it already.
+    async fn keep(&self, work: &Work) -> Result<(), PortError> {
+        if work.component_kept {
+            return Ok(());
+        }
+        let bytes = tokio::fs::read(&self.component.path)
+            .await
+            .map_err(|_| not_loaded())?;
+        self.source.keep(&work.run_id, bytes).await
     }
 
     /// A fresh store for one attempt at `work`, within this runtime's limits from now.
@@ -162,7 +233,7 @@ impl OwnTime {
     }
 }
 
-impl ScriptRuntime for PythonRuntime {
+impl<S: ScriptComponents> ScriptRuntime for PythonRuntime<S> {
     fn component_sha256(&self) -> &str {
         &self.component.sha256
     }
@@ -173,15 +244,10 @@ impl ScriptRuntime for PythonRuntime {
         calls: C,
         signals: Signals,
     ) -> Result<ScriptRun, PortError> {
-        if work.component_sha256 != self.component.sha256 {
-            return Err(PortError(ENGINE_CHANGED.to_owned()));
-        }
         let asked = Instant::now();
-        let component = self.loaded().await?;
-        let mut linker = Linker::new(&self.engine);
-        host::add_to_linker::<_, HasSelf<_>>(&mut linker, |host: &mut ScriptHost<C>| host)
-            .and_then(|()| system::link(&self.engine, &mut linker, &component))
-            .map_err(|_| not_loaded())?;
+        let Some((component, linker)) = self.ready(work).await? else {
+            return Ok(engine_changed());
+        };
         let clock = OwnTime::starting();
         let mut store = self.store(work, (calls, signals), &clock);
         let tools: Vec<Tool> = work.tools.iter().map(tool).collect();
@@ -195,13 +261,28 @@ impl ScriptRuntime for PythonRuntime {
         };
         let own_micros = micros(clock.spent());
         let host = store.into_data();
+        let ended = ended_as(ran, &host);
+        if ended == ScriptEnded::Stopped(ScriptStop::Waiting) {
+            self.keep(work).await?;
+        }
         Ok(ScriptRun {
-            ended: ended_as(ran, &host),
+            ended,
             printed: host.printed,
             refused: host.refused,
             startup_micros,
             own_micros,
         })
+    }
+}
+
+/// The end of a script whose component is not to be had, before its first line.
+fn engine_changed() -> ScriptRun {
+    ScriptRun {
+        ended: ScriptEnded::Stopped(ScriptStop::EngineChanged),
+        printed: String::new(),
+        refused: Vec::new(),
+        startup_micros: 0,
+        own_micros: 0,
     }
 }
 

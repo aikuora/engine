@@ -1,6 +1,7 @@
 //! Scripts run on the component the image carries, built by `repo:build-script`, with a shop made up
 //! for them in place of `conductor`: what they give, what stops them, and what they cannot reach.
 
+mod earlier;
 mod limits;
 mod notices;
 mod repeats;
@@ -8,7 +9,9 @@ mod shop;
 mod system;
 
 use std::fs::File;
+use std::future::ready;
 use std::path::PathBuf;
+use std::sync::Mutex;
 
 use super::super::super::domain::{Moment, SCRIPT_LIMITS};
 use super::*;
@@ -47,21 +50,49 @@ fn built() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/script")
 }
 
+/// What `conductor` keeps of components, for every script the same.
+#[derive(Clone, Default)]
+struct Keeping(Arc<Mutex<Option<Vec<u8>>>>);
+
+impl ScriptComponents for Keeping {
+    fn kept(&self, _run_id: &str) -> impl Future<Output = Result<Option<Vec<u8>>, PortError>> {
+        ready(Ok(self.0.lock().unwrap().clone()))
+    }
+
+    fn keep(
+        &self,
+        _run_id: &str,
+        component: Vec<u8>,
+    ) -> impl Future<Output = Result<(), PortError>> {
+        *self.0.lock().unwrap() = Some(component);
+        ready(Ok(()))
+    }
+}
+
+type Runtime = PythonRuntime<Keeping>;
+
 /// A runtime within `limits`. The compiled component is kept beside the built one, since each test
 /// is a process of its own and compiling it takes seconds; the first holds the others meanwhile.
-async fn runtime(limits: ScriptLimits) -> PythonRuntime {
+async fn runtime(limits: ScriptLimits) -> Runtime {
+    runtime_with(limits, Keeping::default()).await
+}
+
+async fn runtime_with(limits: ScriptLimits, keeping: Keeping) -> Runtime {
     let component = ScriptComponent::at(&built().join("script.wasm"))
         .expect("`moon run repo:build-script` builds the component of the tests");
     let key = Key::read(&[7; KEY_BYTES][..]).unwrap();
-    let kept = Kept::new(built().join("compiled"), key);
-    let runtime = PythonRuntime::new(component, kept, limits).unwrap();
+    let kept = KeptScripts {
+        current: Kept::new(built().join("compiled"), key.clone()),
+        earlier: Kept::new(built().join("compiled/earlier"), key),
+    };
+    let runtime = PythonRuntime::new(component, (kept, keeping), limits).unwrap();
     let lock = File::create(built().join("compiling")).unwrap();
     lock.lock().unwrap();
     runtime.loaded().await.unwrap();
     runtime
 }
 
-fn script(runtime: &PythonRuntime, text: &str) -> Work {
+fn script(runtime: &Runtime, text: &str) -> Work {
     Work {
         run_id: "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22".to_owned(),
         text: text.to_owned(),
@@ -71,11 +102,12 @@ fn script(runtime: &PythonRuntime, text: &str) -> Work {
             seed: [42; 32],
         },
         component_sha256: runtime.component_sha256().to_owned(),
+        component_kept: false,
     }
 }
 
 /// How `text` ends in `runtime`, calling the tools of a new shop.
-async fn ran(runtime: &PythonRuntime, text: &str) -> ScriptRun {
+async fn ran(runtime: &Runtime, text: &str) -> ScriptRun {
     let script = script(runtime, text);
     runtime
         .run(&script, Shop::new(), Signals::default())
@@ -176,15 +208,6 @@ async fn an_error_says_its_line() {
             ScriptEnded::Failed { message, line }
         );
     }
-}
-
-#[tokio::test]
-async fn a_script_that_began_on_another_component_does_not_go_on() {
-    let runtime = runtime(SCRIPT_LIMITS).await;
-    let mut script = script(&runtime, "1");
-    script.component_sha256 = "0".repeat(64);
-    let run = runtime.run(&script, Shop::new(), Signals::default()).await;
-    assert_eq!(run.unwrap_err().0, ENGINE_CHANGED);
 }
 
 #[test]

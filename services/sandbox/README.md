@@ -223,11 +223,11 @@ compiled and kept only once its bytes have the SHA-256 the work names; otherwise
 nothing compiled or kept, and the next run reads it again. A component is kept written whole as
 `<name>.partial` beside it and renamed into place, after which every other file of the project's
 folder goes, so the folder keeps only the file kept last; the component of scripts is kept the same
-way in the folder `scripts/` inside it. A component that cannot be kept still
+way in the folder `scripts/` inside it, and one of an earlier build in `scripts/earlier/`. A component that cannot be kept still
 runs, and the next process compiles it again. After `sandbox` restarts, every project's first run compiles. Interface: `Running`,
 `Ports`, `Exits`, `Parallelism`, `NoRunFits`, `RUN_LIMITS`, and the adapters `ConductorWork`,
 `ConductorCalls`, `ConductorComponents`, `ConductorScriptCalls`, `ComponentRuntime`, `PythonRuntime`,
-`ScriptComponent`, `Kept` and `EgressGate`.
+`KeptScripts`, `ScriptComponent`, `Kept` and `EgressGate`.
 
 ### Scripts
 
@@ -235,8 +235,10 @@ A script is a run whose work carries a `script`: its text, the tools it may call
 seed saved when it first ran, and the SHA-256 of the component it first ran on. That component is
 CPython compiled to WebAssembly, `AIKUORA_SANDBOX_SCRIPT` in the image with its SHA-256 beside it;
 [`script/build.sh`](script/build.sh) makes it from [`runner.py`](script/runner.py), and
-[`script/notices`](script/notices/README.md) lists what it holds. A script that names another
-component fails: the engine changed. Each attempt gets a fresh store and instance, and the script's
+[`script/notices`](script/notices/README.md) lists what it holds. A script that began
+on another build's component goes on with that one, which `conductor` kept, once its bytes have the
+SHA-256 the script names; when it is not kept, or this engine cannot run it, the script ends
+`engine_changed`. Each attempt gets a fresh store and instance, and the script's
 last expression, as JSON, is what it returns.
 
 | What it may reach | What it gets |
@@ -257,8 +259,8 @@ An attempt ends at any of these limits, even if the script catches every error:
 | What it returns and prints together, as JSON | 32 KiB |
 | Tools it calls | 200 |
 
-When a tool's run waits for an approval, the attempt ends `waiting` and nothing of it stays in
-memory. The script runs again from its first line once the approval comes: with the same clock and
+When a tool's run waits for an approval, the attempt ends `waiting`, once `conductor` keeps the
+component it began with, and nothing of it stays in memory. The script runs again from its first line once the approval comes: with the same clock and
 random numbers it asks for the same tools, whose saved results `conductor` answers.
 
 A project's process holds up to 8 scripts at once, apart from its tools' two bounds, so scripts that

@@ -247,4 +247,7 @@ pub struct Agent {
     /// The names of the tools it offers, each declared with an input.
     #[schemars(length(max = AGENT_TOOLS_MAX))]
     pub tools: Vec<String>,
+    /// Whether its model may write Python scripts that call those tools; false when absent.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub scripts: bool,
 }

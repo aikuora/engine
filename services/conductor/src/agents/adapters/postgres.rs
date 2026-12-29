@@ -7,6 +7,7 @@ use sqlx::{PgConnection, PgPool, Row};
 
 use crate::database::{StoreError, Work, in_project, unknown};
 use crate::ids::{AgentSessionId, PersonId, ProjectId};
+use crate::runs::RUN_SCRIPT;
 
 use super::super::domain::{Event, Kept, ModelStep, SessionState, message_origin};
 use super::super::ports::{Held, Live, Posted, SessionStore, SessionView, ToolTrace};
@@ -145,11 +146,11 @@ async fn message_seq(
     .await?)
 }
 
-/// Each tool call of a session with whether a call of its run waited and its result, if any, by
+/// Each tool call or script of a session with whether a call of its run waited and its result, if any, by
 /// its tool call id; only the tool's name, the result's state and the error's code are read, never
-/// an input or output.
+/// a script, an input or an output.
 const TOOL_STEPS: &str = "
-    SELECT c.body->>'tool_call_id' AS step, c.body->>'tool' AS tool,
+    SELECT c.body->>'tool_call_id' AS step, COALESCE(c.body->>'tool', $2) AS tool,
            CASE WHEN r.seq IS NOT NULL THEN r.body->>'state'
                 WHEN EXISTS (SELECT 1 FROM session_event AS w
                              WHERE w.session_id = c.session_id AND w.kind = 'tool_waiting'
@@ -159,9 +160,9 @@ const TOOL_STEPS: &str = "
            (extract(epoch FROM r.at - c.at) * 1000)::bigint AS took,
            r.body->'error'->>'code' AS code
     FROM session_event AS c
-    LEFT JOIN session_event AS r ON r.session_id = c.session_id AND r.kind = 'tool_result'
+    LEFT JOIN session_event AS r ON r.session_id = c.session_id AND r.kind IN ('tool_result', 'script_ended')
          AND r.body->>'tool_call_id' = c.body->>'tool_call_id'
-    WHERE c.session_id = $1::uuid AND c.kind = 'tool_call'
+    WHERE c.session_id = $1::uuid AND c.kind IN ('tool_call', 'script')
     ORDER BY c.seq";
 
 fn tool_step(row: &PgRow) -> Result<ToolTrace, StoreError> {
@@ -327,6 +328,7 @@ impl SessionStore for PgAgents {
         let mut transaction = in_project(&self.pool, project).await?;
         let rows = sqlx::query(TOOL_STEPS)
             .bind(id.as_str())
+            .bind(RUN_SCRIPT)
             .fetch_all(&mut *transaction)
             .await?;
         transaction.commit().await?;

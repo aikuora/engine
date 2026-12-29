@@ -5,6 +5,7 @@
 mod attempts;
 mod context;
 mod events;
+mod scripts;
 mod steps;
 mod tools;
 
@@ -13,6 +14,7 @@ pub use attempts::{
 };
 pub use context::{Done, conversation};
 pub use events::{Event, Kept, Stop};
+pub use scripts::{run_script, script_of, script_tools};
 pub use steps::{
     ModelStep, ToolStep, answer_origin, end_origin, message_origin, origin, turn_prefix,
 };
@@ -62,7 +64,8 @@ impl SessionState {
 }
 
 /// An agent of the newest version, as a turn asks it: its instructions, the provider and model it
-/// runs on, how much the model reasons and the most it writes per call, and the tools it offers.
+/// runs on, how much the model reasons and the most it writes per call, the tools it offers, and
+/// whether it writes scripts that call them.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AgentSpec {
     pub instructions: String,
@@ -71,6 +74,8 @@ pub struct AgentSpec {
     pub reasoning: Option<Reasoning>,
     pub output: u32,
     pub tools: Vec<Tool>,
+    /// Whether it offers `run_script` too.
+    pub scripts: bool,
 }
 
 /// The most bytes of text one live piece carries, since a `NOTIFY` payload holds at most 8,000.

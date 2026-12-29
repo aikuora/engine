@@ -11,7 +11,9 @@ use super::super::domain::{
     Answer, Asked, AskedTool, Decision, Finished, Handed, Moment, Script, ScriptTool, ToolDecision,
     Tools, Work,
 };
-use super::super::ports::{CallRoute, ComponentSource, PortError, ScriptCalls, WorkSource};
+use super::super::ports::{
+    CallRoute, ComponentSource, PortError, ScriptCalls, ScriptComponents, WorkSource,
+};
 
 const HANDED_OUT: u16 = 200;
 const NOTHING_QUEUED: u16 = 204;
@@ -19,6 +21,8 @@ const NOTHING_QUEUED: u16 = 204;
 const UNREADABLE: &str = "conductor's decision could not be read";
 const DECIDED: u16 = 200;
 const ANSWERED: u16 = 200;
+const KEPT: u16 = 204;
+const NONE_KEPT: u16 = 404;
 
 #[derive(Clone)]
 pub struct ConductorWork {
@@ -112,6 +116,7 @@ fn work_from_wire(work: protocol::Work) -> Result<Handed, PortError> {
             seed,
         },
         component_sha256: script.component_sha256,
+        component_kept: script.component_kept,
     }))
 }
 
@@ -161,6 +166,41 @@ impl ComponentSource for ConductorComponents {
             )));
         }
         Ok(answer.body)
+    }
+}
+
+impl ConductorComponents {
+    fn script_path(&self, run_id: &str) -> String {
+        format!(
+            "/internal/v1/projects/{}/runs/{run_id}/script-component",
+            self.project_id
+        )
+    }
+}
+
+impl ScriptComponents for ConductorComponents {
+    async fn kept(&self, run_id: &str) -> Result<Option<Vec<u8>>, PortError> {
+        let answer = crate::conductor::read(&self.client, &self.script_path(run_id))
+            .await
+            .map_err(PortError)?;
+        match answer.status {
+            ANSWERED => Ok(Some(answer.body)),
+            NONE_KEPT => Ok(None),
+            other => Err(unavailable(&format!("conductor answered {other}"))),
+        }
+    }
+
+    async fn keep(&self, run_id: &str, component: Vec<u8>) -> Result<(), PortError> {
+        let path = self.script_path(run_id);
+        let sent = self
+            .client
+            .put(&path, protocol::COMPONENT_MEDIA_TYPE, component)
+            .await
+            .map_err(|error| unavailable(&error))?;
+        if sent.status == KEPT {
+            return Ok(());
+        }
+        Err(unavailable(&format!("conductor answered {}", sent.status)))
     }
 }
 
@@ -253,6 +293,7 @@ mod tests {
                 "unix_seconds": 7,
                 "seed": seed,
                 "component_sha256": "9f2c",
+                "component_kept": true,
             },
         }))
         .unwrap()

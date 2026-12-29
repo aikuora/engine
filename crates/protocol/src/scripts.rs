@@ -38,7 +38,8 @@ pub struct WorkRequest {
     "tools": [{"name": "list_notes", "fields": ["page"], "description": "Lists the notes."}],
     "unix_seconds": 1_798_545_600,
     "seed": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
-    "component_sha256": "9f2c1d0e8b7a6f5e4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f10"
+    "component_sha256": "9f2c1d0e8b7a6f5e4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f10",
+    "component_kept": false
 })))]
 pub struct ScriptWork {
     /// At most 65,536 bytes of UTF-8.
@@ -54,6 +55,9 @@ pub struct ScriptWork {
     /// on with.
     #[schema(pattern = "^[0-9a-f]{64}$")]
     pub component_sha256: String,
+    /// Whether `conductor` keeps that component: while it does not, it takes no end of an attempt
+    /// that waits.
+    pub component_kept: bool,
 }
 
 /// A tool a script may call: its name, its input's fields in the order a call with no names gives

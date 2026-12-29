@@ -22,7 +22,7 @@ use crate::platform::Platform;
 use crate::tenancy::operated_project;
 
 use super::super::application::{TraceStep, TurnTrace, read_session, recent_sessions, trace};
-use super::super::ports::SessionView;
+use super::super::ports::{CallTrace, SessionView};
 use super::http::session_states;
 
 /// The sessions one page holds by default, and at most.
@@ -83,7 +83,8 @@ pub struct TraceProviderBody {
     "finish": "tool_calls",
     "tool": null,
     "run_state": null,
-    "error_code": null
+    "error_code": null,
+    "calls": null
 })))]
 pub struct TraceStepBody {
     pub session_step: String,
@@ -112,6 +113,27 @@ pub struct TraceStepBody {
     /// A failure's code, or why the record refused a model step.
     #[schema(required = true)]
     pub error_code: Option<String>,
+    /// For a script, each tool it called, in its order.
+    #[schema(required = true)]
+    pub calls: Option<Vec<ScriptCallBody>>,
+}
+
+/// A tool a script called, without its input or its output.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = ScriptCall, examples(json!({
+    "tool": "list_notes",
+    "state": "succeeded",
+    "start": "2026-12-21T10:00:04Z",
+    "duration_ms": 95
+})))]
+pub struct ScriptCallBody {
+    pub tool: String,
+    /// Its run's `queued`, `running`, `waiting`, `succeeded`, `failed`, `diverged`, `rejected` or
+    /// `expired`; `refused` when it started none.
+    pub state: String,
+    pub start: String,
+    #[schema(required = true)]
+    pub duration_ms: Option<i64>,
 }
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
@@ -127,7 +149,8 @@ pub struct TraceStepBody {
     "finish": null,
     "tool": null,
     "run_state": null,
-    "error_code": "rate_limited"
+    "error_code": "rate_limited",
+    "calls": null
 }]})))]
 pub struct TurnTraceBody {
     #[schema(minimum = 1)]
@@ -154,9 +177,15 @@ pub struct TurnTraceBody {
         "model": null,
         "tokens": null,
         "finish": null,
-        "tool": "add_note",
+        "tool": "run_script",
         "run_state": "succeeded",
-        "error_code": null
+        "error_code": null,
+        "calls": [{
+            "tool": "list_notes",
+            "state": "succeeded",
+            "start": "2026-12-21T10:00:04Z",
+            "duration_ms": 95
+        }]
     }]}]
 })))]
 pub struct SessionTraceBody {
@@ -206,6 +235,7 @@ fn step_body(step: TraceStep) -> TraceStepBody {
             tool: None,
             run_state: None,
             error_code: model.error_code,
+            calls: None,
         },
         TraceStep::Tool(tool, run) => TraceStepBody {
             session_step: tool.step,
@@ -218,9 +248,21 @@ fn step_body(step: TraceStep) -> TraceStepBody {
             tokens: None,
             finish: None,
             tool: Some(tool.tool),
-            run_state: run.map(str::to_owned),
+            run_state: run.as_ref().map(|run| run.state.to_owned()),
             error_code: tool.error_code,
+            calls: run
+                .and_then(|run| run.calls)
+                .map(|calls| calls.into_iter().map(call_body).collect()),
         },
+    }
+}
+
+fn call_body(call: CallTrace) -> ScriptCallBody {
+    ScriptCallBody {
+        tool: call.tool,
+        state: call.state.to_owned(),
+        start: call.start,
+        duration_ms: call.duration_ms,
     }
 }
 
@@ -319,7 +361,9 @@ async fn trace_handler(
 mod tests {
     use crate::http::contract::round_trips;
 
-    use super::{SessionSummaryBody, SessionTraceBody, SessionsBody, TraceStepBody};
+    use super::{
+        ScriptCallBody, SessionSummaryBody, SessionTraceBody, SessionsBody, TraceStepBody,
+    };
 
     const OPERATION: &str = "external/operation.openapi.json";
 
@@ -327,6 +371,7 @@ mod tests {
     fn its_bodies_match_the_operation_contract() {
         round_trips::<SessionSummaryBody>(OPERATION, "SessionSummary");
         round_trips::<SessionsBody>(OPERATION, "Sessions");
+        round_trips::<ScriptCallBody>(OPERATION, "ScriptCall");
         round_trips::<TraceStepBody>(OPERATION, "TraceStep");
         round_trips::<SessionTraceBody>(OPERATION, "SessionTrace");
     }
