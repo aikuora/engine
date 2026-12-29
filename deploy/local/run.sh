@@ -49,7 +49,8 @@
 #
 # Dex's password grant is on here only, so a test gets an end user's ID token without a browser:
 # the test app, `test-app`, which a test's project adds, asks for one for either test user with its
-# client secret at Dex.
+# client secret at Dex. An app of an issuer belongs to one project, so `second-app`, with the same
+# secret, is for a second project of the same test.
 #
 # The test issuer signs in, with no password, whomever its control port names, with the projects
 # their role claim names: a project made with `team: true` is governed by them, and its admins sign
@@ -66,6 +67,7 @@ secrets=$state/$project
 dex=$secrets/dex
 client_id=aikuora-console
 test_app=test-app
+second_app=second-app
 team_client=aikuora
 admin=admin@aikuora.example
 visitor=visitor@aikuora.example
@@ -211,6 +213,9 @@ staticClients:
   - id: $test_app
     name: Test app
     secret: $(cat "$secrets/test-app-secret")
+  - id: $second_app
+    name: Second test app
+    secret: $(cat "$secrets/test-app-secret")
 staticPasswords:
   - email: $admin
     username: admin
@@ -242,6 +247,7 @@ sign_in() {
   printf 'client id: %s\n' "$client_id"
   printf 'client secret: %s\n' "$(cat "$secrets/dex-client-secret")"
   printf 'test app client id: %s\n' "$test_app"
+  printf 'second test app client id: %s\n' "$second_app"
   printf 'test app client secret at Dex: %s\n' "$(cat "$secrets/test-app-secret")"
   printf 'project admin, who redeems the invitation: %s\n' "$admin"
   printf 'project admin password: %s\n' "$(cat "$secrets/admin-password")"

@@ -156,6 +156,8 @@ interface Run {
   admin: DexUser;
   visitor: DexUser;
   testApp: DexClient;
+  /** An app of its own for a second project, since an app of an issuer belongs to one. */
+  secondApp: DexClient;
   /** The notes API's address and the key `run.sh` made for it; a key made for the run for the
    * model provider, with a `/` and a `+`, so each of its forms differs. */
   notes: string;
@@ -497,9 +499,9 @@ async function governedApp(run: Run): Promise<TestApp> {
   }));
   expect(keyed.status).toBe(200);
   const { issuer } = run.dex;
-  const added = await admin.act({ kind: "add_app", app: { issuer, client_id: run.testApp.id } });
+  const added = await admin.act({ kind: "add_app", app: { issuer, client_id: run.secondApp.id } });
   if (added.status !== 200) throw new Error(`adding the app answered ${added.status}`);
-  const app = new TestApp({ platform: run.platform, project, issuer }, run.testApp, run.visitor);
+  const app = new TestApp({ platform: run.platform, project, issuer }, run.secondApp, run.visitor);
   app.given(added.data.secret ?? "");
   return app;
 }
@@ -548,6 +550,10 @@ describe("flows", () => {
       },
       testApp: {
         id: value(printed, "test app client id"),
+        secret: value(printed, "test app client secret at Dex"),
+      },
+      secondApp: {
+        id: value(printed, "second test app client id"),
         secret: value(printed, "test app client secret at Dex"),
       },
       notes: `http://127.0.0.1:${await stack.port("notes")}`,
