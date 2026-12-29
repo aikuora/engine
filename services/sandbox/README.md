@@ -8,7 +8,9 @@ seconds and 256 MiB, beside the project's other runs, and its only way out is th
 so a process started after idling loads it instead of compiling. A build compiles a version's
 bundle into a component with no network, reads its manifest with nothing granted, and sends the
 component to `conductor`, which keeps it with the version. It reports how each ended and accepts no
-connection. It serves flow 1, the governed write, and the deploy's build.
+connection. It also runs the scripts an agent writes, in Python, each in an instance of its own
+whose only way out is the agent's tools ([below](#scripts)). It serves flow 1, the governed write,
+and the deploy's build.
 
 ## How it works
 
@@ -31,7 +33,7 @@ folder that is a link; it makes the process a home of its own user in `AIKUORA_S
 it once the process exited. It passes a project process only the settings it reads, its home and
 its folders: `AIKUORA_SANDBOX_CONDUCTOR_URL`, `AIKUORA_SANDBOX_EGRESS_URL`, `AIKUORA_SANDBOX_CA_FILE`, `AIKUORA_SANDBOX_COMPILED`,
 `AIKUORA_SANDBOX_POLL_MILLIS`, `AIKUORA_SANDBOX_NODE`, `AIKUORA_SANDBOX_COMPILER`, `AIKUORA_SANDBOX_WIT`,
-`AIKUORA_SANDBOX_PROJECT_RUNS` and `AIKUORA_SANDBOX_PROJECT_MEMORY_MIB` when set, and the two sockets it
+`AIKUORA_SANDBOX_SCRIPT`, `AIKUORA_SANDBOX_PROJECT_RUNS` and `AIKUORA_SANDBOX_PROJECT_MEMORY_MIB` when set, and the two sockets it
 reaches `conductor` and `egress` through, `AIKUORA_SANDBOX_CONDUCTOR_SOCKET` and
 `AIKUORA_SANDBOX_EGRESS_SOCKET`. `sandbox`'s key to
 `conductor` is mounted in a folder only root reaches (`/var/lib/aikuora/keys/` in the image), and
@@ -53,8 +55,8 @@ or the build ends. It counts as busy while any run is in flight, exits once it h
 built nothing, and had no run in flight and no build under way for 30 seconds, and sends a run's call to `egress` (`AIKUORA_SANDBOX_EGRESS_URL`). `conductor` and `egress`
 are `https` URLs (`http` only on the loopback, where the tests' fakes listen), reached over TLS 1.3
 trusting only the installation's authority, in the file `AIKUORA_SANDBOX_CA_FILE`; each process builds
-one client of each at start, shared by its runs and its build. Two settings bound its runs,
-with no other cap in the code:
+one client of each at start, shared by its runs and its build. Two settings bound its tools'
+runs, with no other cap in the code; its [scripts](#scripts) have a bound of their own:
 
 | Setting | Default | What it bounds |
 |---|---|---|
@@ -165,6 +167,9 @@ flowchart LR
   component -- "a fresh store and instance per run" --> host
   host -- "ask each call" --> conductor
   host -- "only a call conductor issued" --> egress
+  script["script adapter: CPython in Wasmtime, no WASI library"]
+  runs -- "run the script" --> script
+  script -- "ask each tool it calls" --> conductor
 ```
 
 **runs** owns nothing persistent but its project's kept compiled component. Each run's work names
@@ -217,10 +222,49 @@ removed, and the component is read from `conductor` by the run's version, at mos
 compiled and kept only once its bytes have the SHA-256 the work names; otherwise the run fails with
 nothing compiled or kept, and the next run reads it again. A component is kept written whole as
 `<name>.partial` beside it and renamed into place, after which every other file of the project's
-folder goes, so the folder keeps only the file kept last. A component that cannot be kept still
+folder goes, so the folder keeps only the file kept last; the component of scripts is kept the same
+way in the folder `scripts/` inside it. A component that cannot be kept still
 runs, and the next process compiles it again. After `sandbox` restarts, every project's first run compiles. Interface: `Running`,
 `Ports`, `Exits`, `Parallelism`, `NoRunFits`, `RUN_LIMITS`, and the adapters `ConductorWork`,
-`ConductorCalls`, `ConductorComponents`, `ComponentRuntime`, `Kept` and `EgressGate`.
+`ConductorCalls`, `ConductorComponents`, `ConductorScriptCalls`, `ComponentRuntime`, `PythonRuntime`,
+`ScriptComponent`, `Kept` and `EgressGate`.
+
+### Scripts
+
+A script is a run whose work carries a `script`: its text, the tools it may call, the moment and the
+seed saved when it first ran, and the SHA-256 of the component it first ran on. That component is
+CPython compiled to WebAssembly, `AIKUORA_SANDBOX_SCRIPT` in the image with its SHA-256 beside it;
+[`script/build.sh`](script/build.sh) makes it from [`runner.py`](script/runner.py), and
+[`script/notices`](script/notices/README.md) lists what it holds. A script that names another
+component fails: the engine changed. Each attempt gets a fresh store and instance, and the script's
+last expression, as JSON, is what it returns.
+
+| What it may reach | What it gets |
+|---|---|
+| The agent's tools | A Python function each. Every call is numbered and asked of `conductor`, which runs the tool as a run of its own, with its Grant, its approval and its record |
+| Python's standard library | The modules `runner.py` imports, and every time zone; no other can be imported |
+| The clock | The script's saved moment, always the same; `time.sleep` raises an error |
+| Random numbers | SHA-256 over its saved seed and a counter |
+| Arguments, environment variables, folders | None |
+| Anything else of a system: files, connections, programs | Refused by `script/system.rs`, and reported with the attempt by the function's name. No library that opens a file or a connection for a script is in `sandbox` |
+
+An attempt ends at any of these limits, even if the script catches every error:
+
+| Limit | Value |
+|---|---|
+| Its own time, without its waits for tools | 60 seconds |
+| Memory | 256 MiB |
+| What it returns and prints together, as JSON | 32 KiB |
+| Tools it calls | 200 |
+
+When a tool's run waits for an approval, the attempt ends `waiting` and nothing of it stays in
+memory. The script runs again from its first line once the approval comes: with the same clock and
+random numbers it asks for the same tools, whose saved results `conductor` answers.
+
+A project's process holds up to 8 scripts at once, apart from its tools' two bounds, so scripts that
+wait for a tool never take the place the tool needs. Together they may hold 2 GiB beside the tools'
+budget. A script whose tool's run goes on asks again as soon as a run of its process ends, or after a
+second; one whose tool has no end after 5 minutes fails.
 
 **supervisor** owns nothing persistent: each round it asks which projects have work, forgets the
 processes that exited, and starts one for each project with work whose process is not running,
@@ -288,7 +332,9 @@ erDiagram
 ## Sensitive zones
 
 Code isolation, whose attack list is `security/code-isolation.md` in the system's direction
-repository. A build and a run each have limits on time and memory. A kept compiled component runs
+repository. A build and a run each have limits on time and memory. A script is code no one reviewed: its attacks have
+their tests in `src/runs/adapters/script/tests`, `system.rs` for what it may reach and what it leaves
+and `limits.rs` for its limits. A kept compiled component runs
 as native code once deserialized, so only a file whose tag the project's key checks is ever
 deserialized. The attack that replaces or alters a project's kept compiled component, so a run
 loads native code `sandbox` did not compile, has its tests in

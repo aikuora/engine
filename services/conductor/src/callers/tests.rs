@@ -32,7 +32,7 @@ const PROJECT_ROUTES: [(Operation, &[&str], bool); 6] = [
     (
         operation(WORK, "POST", "/internal/v1/projects/{project_id}/work"),
         &[PROJECT],
-        false,
+        true,
     ),
     (
         operation(

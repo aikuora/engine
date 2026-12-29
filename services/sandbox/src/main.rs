@@ -35,15 +35,23 @@ use crate::keys::{ConductorRoot, Key, ProjectKeys};
 use crate::project::{Builds, IDLE_LIMIT, Runs};
 use builds::{ComponentReader, ConductorBuilds, NodeCompiler};
 use runs::{
-    ComponentRuntime, ConductorCalls, ConductorComponents, ConductorWork, EgressGate, Exits, Kept,
-    RUN_LIMITS, Running,
+    ComponentRuntime, ConductorCalls, ConductorComponents, ConductorScriptCalls, ConductorWork,
+    EgressGate, Exits, Kept, PythonRuntime, RUN_LIMITS, Running, SCRIPT_LIMITS, ScriptComponent,
 };
 use supervisor::{ConductorIndex, ConductorRecord, Lodging, PROVEN, Processes};
 use walls::{ENCLOSED, WARDEN};
 
-/// A project's runs, each within `RUN_LIMITS`, as many at once as `config` admits.
-type ProjectRuns =
-    Running<ConductorWork, ComponentRuntime<ConductorComponents>, ConductorCalls, EgressGate>;
+/// A project's runs, each within its kind's limits, as many at once as `config` admits.
+type ProjectRuns = Running<
+    runs::Ports<
+        ConductorWork,
+        ComponentRuntime<ConductorComponents>,
+        ConductorCalls,
+        EgressGate,
+        PythonRuntime,
+        ConductorScriptCalls,
+    >,
+>;
 /// A project's builds.
 type ProjectBuilds = builds::Ports<ConductorBuilds, NodeCompiler, ComponentReader>;
 
@@ -95,12 +103,16 @@ impl Units {
 }
 
 /// What a project's process reads beside the image's programs and its own folders: what it runs, the
-/// compiler of its builds with what it needs, and the authority it trusts.
+/// compiler of its builds with what it needs, the component its scripts run on, and the authority it
+/// trusts.
 fn read_by_a_project(config: &Config, program: &Path) -> Vec<PathBuf> {
     let compiler = config.compiler.parent().unwrap_or(&config.compiler);
+    // The component that runs scripts and its SHA-256 and the notices of its parts.
+    let script = config.script.parent().unwrap_or(&config.script);
     [
         program,
         compiler,
+        script,
         &config.node,
         &config.wit,
         &config.authority,
@@ -163,7 +175,13 @@ fn project_runs(
     key: Key,
     units: &Units,
 ) -> anyhow::Result<ProjectRuns> {
-    let kept = Kept::new(config.compiled.join(project), key);
+    let folder = config.compiled.join(project);
+    let scripts = PythonRuntime::new(
+        ScriptComponent::at(&config.script)?,
+        Kept::new(folder.join("scripts"), key.clone()),
+        SCRIPT_LIMITS,
+    )?;
+    let kept = Kept::new(folder, key);
     let components = ConductorComponents::new(units.conductor.clone(), project);
     let ports = runs::Ports {
         work: ConductorWork::new(units.conductor.clone(), project),
@@ -172,6 +190,8 @@ fn project_runs(
             calls: ConductorCalls::new(units.conductor.clone(), project),
             egress: EgressGate::new(units.egress.clone()),
         },
+        scripts,
+        script_calls: ConductorScriptCalls::new(units.conductor.clone(), project),
     };
     Ok(Running::new(ports, config.parallelism))
 }

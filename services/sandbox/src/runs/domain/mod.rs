@@ -3,11 +3,16 @@
 //! the calls its run made before.
 
 mod admission;
+mod script;
 
 pub use admission::{Admission, NoRunFits, Parallelism};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use protocol::{RequestClaims, is_sha256, is_uuid};
+pub use script::{
+    AskedTool, ENGINE_CHANGED, Moment, REFUSED_MAX, SCRIPT_LIMITS, SCRIPTS_AT_ONCE, Script,
+    ScriptEnded, ScriptLimits, ScriptRun, ScriptStop, ScriptTool, ToolDecision,
+};
 use serde_json::{Map, Value};
 
 /// The request `conductor` signed for one of the run's calls, which travels to `egress` unchanged.
@@ -146,6 +151,13 @@ pub struct Work {
     pub tools: Tools,
 }
 
+/// What `conductor` hands out: a tool's run or a script's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Handed {
+    Tool(Work),
+    Script(Script),
+}
+
 /// The component a run's tool runs from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Tools {
@@ -236,6 +248,8 @@ pub struct Finished {
     pub output: String,
     pub startup_micros: u64,
     pub run_micros: u64,
+    /// What a script asked the system for and did not get, by name; a tool can ask it for nothing.
+    pub refused: Vec<String>,
 }
 
 impl Finished {
@@ -256,6 +270,7 @@ impl Finished {
             output,
             startup_micros: run.startup_micros,
             run_micros,
+            refused: Vec::new(),
         }
     }
 
@@ -266,6 +281,7 @@ impl Finished {
             output: bounded(output),
             startup_micros: 0,
             run_micros,
+            refused: Vec::new(),
         }
     }
 }

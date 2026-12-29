@@ -1,0 +1,29 @@
+package aikuora:script@0.1.0;
+
+/// All an agent's script reaches: the agent's tools, and what it prints.
+interface host {
+  /// Calls `tool` with `input`, a JSON object, and gives its output as JSON, or why it failed.
+  call: func(tool: string, input: string) -> result<string, string>;
+  print: func(text: string);
+}
+
+world script {
+  import host;
+
+  /// A tool as the script calls it: its name, and its input's fields in order, for the arguments
+  /// given with no name.
+  record tool {
+    name: string,
+    fields: list<string>,
+    description: string,
+  }
+
+  /// Why a script failed, and at which of its lines, when it is known.
+  record failure {
+    message: string,
+    line: option<u32>,
+  }
+
+  /// Runs `text`, a Python script, and gives its last expression as JSON.
+  export run: func(tools: list<tool>, text: string) -> result<string, failure>;
+}

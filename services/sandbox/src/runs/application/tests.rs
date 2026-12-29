@@ -8,7 +8,8 @@ use tokio::sync::{Barrier, Semaphore};
 
 use super::super::domain::testing::signed;
 use super::super::domain::{
-    Answer, Asked, Decision, Ended, Outcome, RUN_LIMITS, Request, ToolRun, Tools, Work,
+    Answer, Asked, AskedTool, Decision, Ended, Moment, Outcome, RUN_LIMITS, Request, ScriptEnded,
+    ScriptRun, ToolDecision, ToolRun, Tools, Work,
 };
 use super::*;
 
@@ -18,7 +19,7 @@ const BOUND: Duration = Duration::from_secs(10);
 /// `conductor`'s queue of runs, which counts each time it is asked, and what was reported.
 #[derive(Clone, Default)]
 struct FakeWork {
-    queued: Arc<Mutex<VecDeque<Work>>>,
+    queued: Arc<Mutex<VecDeque<Handed>>>,
     asked: Arc<AtomicUsize>,
     reported: Arc<Mutex<Vec<(String, Finished)>>>,
 }
@@ -26,11 +27,14 @@ struct FakeWork {
 impl FakeWork {
     fn queue(runs: usize) -> Self {
         let work = Self::default();
-        work.queued
-            .lock()
-            .unwrap()
-            .extend((0..runs).map(|run| self::work(&format!("run-{run}"))));
+        for run in 0..runs {
+            work.add(Handed::Tool(self::work(&format!("run-{run}"))));
+        }
         work
+    }
+
+    fn add(&self, handed: Handed) {
+        self.queued.lock().unwrap().push_back(handed);
     }
 
     fn asked(&self) -> usize {
@@ -43,9 +47,15 @@ impl FakeWork {
 }
 
 impl WorkSource for FakeWork {
-    fn next(&self) -> impl Future<Output = Result<Option<Work>, PortError>> + Send {
+    fn next(
+        &self,
+        scripts: Option<&str>,
+    ) -> impl Future<Output = Result<Option<Handed>, PortError>> + Send {
         self.asked.fetch_add(1, Ordering::SeqCst);
-        ready(Ok(self.queued.lock().unwrap().pop_front()))
+        let mut queued = self.queued.lock().unwrap();
+        let given = |handed: &Handed| scripts.is_some() || matches!(handed, Handed::Tool(_));
+        let at = queued.iter().position(given);
+        ready(Ok(at.and_then(|at| queued.remove(at))))
     }
 
     fn report(
@@ -123,6 +133,67 @@ impl ToolRuntime for Held {
     }
 }
 
+/// Scripts that each call `add_note` once and end with what it answers.
+struct Scripts;
+
+impl ScriptRuntime for Scripts {
+    fn component_sha256(&self) -> &'static str {
+        "component"
+    }
+
+    async fn run<C: ScriptCalls>(
+        &self,
+        script: &Script,
+        calls: C,
+        signals: Signals,
+    ) -> Result<ScriptRun, PortError> {
+        let asked = AskedTool {
+            sequence: 1,
+            tool: "add_note".to_owned(),
+            input: "{}".to_owned(),
+        };
+        loop {
+            let ended = signals.ended();
+            match calls.ask(&script.run_id, &asked).await {
+                Ok(ToolDecision::Returned(output)) => {
+                    return Ok(ScriptRun {
+                        ended: ScriptEnded::Returned(output),
+                        printed: String::new(),
+                        refused: Vec::new(),
+                        startup_micros: 1,
+                        own_micros: 2,
+                    });
+                }
+                Ok(ToolDecision::Going) => {
+                    signals.queue();
+                    ended.await;
+                }
+                other => return Err(PortError(format!("{other:?}"))),
+            }
+        }
+    }
+}
+
+/// `conductor`'s answers to a script's tool, which it queues as a run named after the script's own
+/// and answers once that was reported.
+impl ScriptCalls for FakeWork {
+    fn ask(
+        &self,
+        run_id: &str,
+        _: &AskedTool,
+    ) -> impl Future<Output = Result<ToolDecision, String>> + Send {
+        let child = format!("{run_id}-1");
+        let reported = self.reported();
+        let ended = reported.iter().find(|(run, _)| *run == child);
+        ready(Ok(if let Some((_, finished)) = ended {
+            ToolDecision::Returned(finished.output.clone())
+        } else {
+            self.add(Handed::Tool(work(&child)));
+            ToolDecision::Going
+        }))
+    }
+}
+
 fn answered(work: &Work) -> ToolRun {
     ToolRun {
         ended: Ended::Returned(Ok(work.input.clone())),
@@ -174,11 +245,22 @@ fn bounds(runs: usize, memory_runs: usize) -> Parallelism {
     Parallelism::new(runs, memory_runs * RUN_LIMITS.memory_bytes, RUN_LIMITS).unwrap()
 }
 
-fn running<T: ToolRuntime + 'static>(
-    work: &FakeWork,
-    runtime: T,
-    bounds: Parallelism,
-) -> Running<FakeWork, T, FakeCalls, FakeEgress> {
+fn script(run_id: &str) -> Handed {
+    Handed::Script(Script {
+        run_id: run_id.to_owned(),
+        text: String::new(),
+        tools: Vec::new(),
+        moment: Moment {
+            unix_seconds: 0,
+            seed: [0; 32],
+        },
+        component_sha256: "component".to_owned(),
+    })
+}
+
+type Runs<T> = Running<Ports<FakeWork, T, FakeCalls, FakeEgress, Scripts, FakeWork>>;
+
+fn running<T: ToolRuntime + 'static>(work: &FakeWork, runtime: T, bounds: Parallelism) -> Runs<T> {
     let ports = Ports {
         work: work.clone(),
         runtime,
@@ -186,15 +268,14 @@ fn running<T: ToolRuntime + 'static>(
             calls: FakeCalls,
             egress: FakeEgress,
         },
+        scripts: Scripts,
+        script_calls: work.clone(),
     };
     Running::new(ports, bounds)
 }
 
 /// Waits, within `BOUND`, for `count` runs of `running` to end.
-async fn ended<T: ToolRuntime + 'static>(
-    running: &mut Running<FakeWork, T, FakeCalls, FakeEgress>,
-    count: usize,
-) {
+async fn ended<T: ToolRuntime + 'static>(running: &mut Runs<T>, count: usize) {
     let ending = async {
         for _ in 0..count {
             running.ended().await;
@@ -272,5 +353,29 @@ async fn a_run_past_the_runs_or_the_memory_bound_waits_and_starts_once_one_ends(
                 .iter()
                 .all(|(_, finished)| finished.outcome == Outcome::Succeeded)
         );
+    }
+}
+
+#[tokio::test]
+async fn scripts_that_wait_for_tools_leave_the_tools_their_places() {
+    let work = FakeWork::default();
+    for script in 0..=SCRIPTS_AT_ONCE {
+        work.add(self::script(&format!("script-{script}")));
+    }
+    let mut running = running(&work, OneCall, bounds(1, 1));
+    assert_eq!(running.take().await.unwrap(), SCRIPTS_AT_ONCE);
+    let ending = async {
+        while work.reported().len() < 2 * (SCRIPTS_AT_ONCE + 1) {
+            running.ended().await;
+            running.take().await.unwrap();
+        }
+    };
+    assert!(tokio::time::timeout(BOUND, ending).await.is_ok());
+    let reported = work.reported();
+    let scripts = reported
+        .iter()
+        .filter(|(run, _)| !run.ends_with("-1") || run == "script-1");
+    for (run, finished) in scripts {
+        assert_eq!(finished.outcome, Outcome::Succeeded, "{run}");
     }
 }

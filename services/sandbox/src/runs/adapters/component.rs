@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::OnceCell;
 use wasmtime::component::{Component, HasSelf, Linker};
-use wasmtime::{Config, Engine, Store, Trap, UpdateDeadline};
+use wasmtime::{Engine, Store, Trap};
 
 use super::super::domain::{
     Ended, MEMORY_LIMIT_REACHED, NO_COMPONENT, OTHER_COMPONENT, RunLimits, TIME_LIMIT_REACHED,
@@ -25,9 +25,6 @@ use super::super::ports::{CallRoute, ComponentSource, Egress, Exits, PortError, 
 use super::host::{Project, RunHost};
 use super::kept::Kept;
 use super::limits::Bounded;
-
-/// How often the engine's epoch advances, which is how finely the clock cuts a run that computes.
-const TICK: Duration = Duration::from_millis(10);
 
 pub struct ComponentRuntime<S> {
     engine: Engine,
@@ -40,20 +37,9 @@ pub struct ComponentRuntime<S> {
 
 impl<S: ComponentSource> ComponentRuntime<S> {
     /// The runtime of a project whose versions' components are read from `source`, each compiled
-    /// once and kept in `kept`, each run within `limits`. A thread advances the engine's epoch
-    /// until the engine is gone.
+    /// once and kept in `kept`, each run within `limits`.
     pub fn new(source: S, kept: Kept, limits: RunLimits) -> Result<Self, wasmtime::Error> {
-        let mut config = Config::new();
-        config.epoch_interruption(true);
-        let engine = Engine::new(&config)?;
-        let weak = engine.weak();
-        std::thread::spawn(move || {
-            while let Some(engine) = weak.upgrade() {
-                engine.increment_epoch();
-                drop(engine);
-                std::thread::sleep(TICK);
-            }
-        });
+        let engine = super::engine::ticking()?;
         Ok(Self {
             engine,
             source,
@@ -128,16 +114,7 @@ impl<S: ComponentSource> ComponentRuntime<S> {
         let mut store = Store::new(&self.engine, host);
         store.limiter(|host| &mut host.limits);
         let deadline = Instant::now() + self.time_limit();
-        // Checked at each tick of the epoch, until the clock passes the deadline; each tick yields
-        // to tokio's scheduler, which a future that wakes itself would not reach.
-        store.set_epoch_deadline(1);
-        store.epoch_deadline_callback(move |_| {
-            Ok(if Instant::now() < deadline {
-                UpdateDeadline::YieldCustom(1, Box::pin(tokio::task::yield_now()))
-            } else {
-                UpdateDeadline::Interrupt
-            })
-        });
+        super::engine::cut(&mut store, move || Instant::now() < deadline);
         store
     }
 }

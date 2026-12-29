@@ -1,9 +1,16 @@
 //! What running work needs: where work comes from, where a version's component is read from, where
-//! a tool runs, what decides each call it asks to make, and the way out.
+//! a tool and a script run, what decides each call they ask to make, and the way out.
 
 use std::future::Future;
+use std::sync::Arc;
 
-use super::domain::{Answer, Asked, Decision, Finished, Request, ToolRun, Work};
+use tokio::sync::Notify;
+use tokio::sync::futures::Notified;
+
+use super::domain::{
+    Answer, Asked, AskedTool, Decision, Finished, Handed, Request, Script, ScriptRun, ToolDecision,
+    ToolRun, Work,
+};
 
 /// Why a port could not do its part.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -12,8 +19,13 @@ pub struct PortError(pub String);
 
 /// `conductor`'s work API, for this sandbox's one project.
 pub trait WorkSource: Send + Sync {
-    /// The next run, handed out to this sandbox only; `None` when nothing is queued.
-    fn next(&self) -> impl Future<Output = Result<Option<Work>, PortError>> + Send;
+    /// The next run, handed out to this sandbox only; `None` when nothing is queued. A script is
+    /// handed out only when `scripts` names, by its SHA-256, the component this sandbox runs new
+    /// ones with.
+    fn next(
+        &self,
+        scripts: Option<&str>,
+    ) -> impl Future<Output = Result<Option<Handed>, PortError>> + Send;
 
     fn report(
         &self,
@@ -31,6 +43,48 @@ pub trait CallRoute: Clone + Send + Sync + 'static {
         run_id: &str,
         asked: &Asked,
     ) -> impl Future<Output = Result<Decision, String>> + Send;
+}
+
+/// `conductor`'s route for the tools a script calls, each run there as a run of its own.
+pub trait ScriptCalls: Clone + Send + Sync + 'static {
+    /// What `conductor` answers the tool `asked` of the script `run_id`, however often it is asked;
+    /// fails with why it could not be asked.
+    fn ask(
+        &self,
+        run_id: &str,
+        asked: &AskedTool,
+    ) -> impl Future<Output = Result<ToolDecision, String>> + Send;
+}
+
+/// What the runs of one process tell each other: that one ended, for the scripts that wait for a
+/// tool, and that a script queued one, for the round that takes runs.
+#[derive(Debug, Clone, Default)]
+pub struct Signals(Arc<Told>);
+
+#[derive(Debug, Default)]
+struct Told {
+    ended: Notify,
+    queued: Notify,
+}
+
+impl Signals {
+    /// Resolves once a run ends after this call.
+    pub fn ended(&self) -> Notified<'_> {
+        self.0.ended.notified()
+    }
+
+    pub fn end(&self) {
+        self.0.ended.notify_waiters();
+    }
+
+    /// Resolves once a script queued a tool since this last resolved.
+    pub fn queued(&self) -> Notified<'_> {
+        self.0.queued.notified()
+    }
+
+    pub fn queue(&self) {
+        self.0.queued.notify_one();
+    }
 }
 
 /// `egress`, through which each call a run may make leaves.
@@ -54,6 +108,20 @@ pub struct Exits<C, E> {
 pub trait ComponentSource: Send + Sync {
     /// The bytes of the component the build of `version`, a checked id, kept.
     fn component(&self, version: &str) -> impl Future<Output = Result<Vec<u8>, PortError>> + Send;
+}
+
+/// Where a script runs: a fresh, isolated instance per attempt, within its limits, whose only way out
+/// is the tools `conductor` runs for it.
+pub trait ScriptRuntime: Send + Sync {
+    /// The SHA-256 of the component new scripts run on.
+    fn component_sha256(&self) -> &str;
+
+    fn run<C: ScriptCalls>(
+        &self,
+        script: &Script,
+        calls: C,
+        signals: Signals,
+    ) -> impl Future<Output = Result<ScriptRun, PortError>> + Send;
 }
 
 /// Where a tool runs: a fresh, isolated instance per run, within its limits, whose only way out is

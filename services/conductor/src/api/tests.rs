@@ -203,8 +203,13 @@ async fn end_user_refusals_without_a_platform_token_are_declared() {
 async fn work_and_record_refusals_are_declared() {
     let (_, internal) = without_store().await;
     assert_eq!(
-        status(&internal, &HAND_OUT_WORK, &["nope"], None).await,
+        status(&internal, &HAND_OUT_WORK, &["nope"], Some(json!({}))).await,
         404
+    );
+    let named = json!({"script_component_sha256": "nope"});
+    assert_eq!(
+        status(&internal, &HAND_OUT_WORK, &[PROJECT], Some(named)).await,
+        400
     );
     let unknown = Some(result("unknown"));
     assert_eq!(
@@ -426,11 +431,11 @@ async fn internal_answers_are_declared_in_postgres() {
     let (_, internal) = serve(platform_of(&database.app)).await;
     let queued = run(&database, PROJECT, "queued").await;
     assert_eq!(
-        status(&internal, &HAND_OUT_WORK, &[PROJECT], None).await,
+        status(&internal, &HAND_OUT_WORK, &[PROJECT], Some(json!({}))).await,
         200
     );
     assert_eq!(
-        status(&internal, &HAND_OUT_WORK, &[PROJECT], None).await,
+        status(&internal, &HAND_OUT_WORK, &[PROJECT], Some(json!({}))).await,
         204
     );
     let finished = [PROJECT, queued.as_str()];

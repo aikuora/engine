@@ -159,6 +159,16 @@ COPY contracts/external/tool.wit services/sandbox/compiler/proof/project.js /pro
 RUN cd /proof && node /src/services/sandbox/compiler/compile.mjs /proof/tool.wit /proof \
     && test -s project.wasm
 
+# The component that runs agents' scripts: CPython with `runner.py`, built by componentize-py from
+# the packages `requirements.txt` pins by hash. Only the component ships, with the notice of each
+# part it holds.
+FROM python:3.14.11-slim-trixie AS script
+RUN pip install --no-cache-dir --root-user-action ignore uv==0.13.14
+COPY services/sandbox/script /src
+RUN UV_NO_CACHE=1 sh /src/build.sh /out \
+    && cp -R /src/notices /out/ \
+    && test -s /out/notices/cpython.rst
+
 # The main process runs as root, with only the capabilities Compose leaves it, and starts each
 # project's process under a user of its own, to whom it gives the project's folder of kept compiled
 # components and a home, where the build's Node keeps the Wasmtime cache of ComponentizeJS's own
@@ -178,12 +188,14 @@ RUN install --directory --mode 0711 /var/lib/aikuora/compiled /var/lib/aikuora/h
     && install --directory --mode 0700 /var/lib/aikuora/keys
 COPY --from=compiler /src /opt/aikuora
 COPY contracts/external/tool.wit /opt/aikuora/tool.wit
+COPY --from=script /out /opt/aikuora/script
 COPY --from=build /out/sandbox /usr/local/bin/sandbox
 RUN ldd /usr/local/bin/sandbox | grep --quiet "libseccomp.so.2 => /" \
     && test -s /usr/share/doc/libseccomp2/copyright
 ENV AIKUORA_SANDBOX_NODE=/usr/local/bin/node \
     AIKUORA_SANDBOX_COMPILER=/opt/aikuora/services/sandbox/compiler/compile.mjs \
     AIKUORA_SANDBOX_WIT=/opt/aikuora/tool.wit \
+    AIKUORA_SANDBOX_SCRIPT=/opt/aikuora/script/script.wasm \
     AIKUORA_SANDBOX_COMPILED=/var/lib/aikuora/compiled \
     AIKUORA_SANDBOX_HOMES=/var/lib/aikuora/homes
 ENTRYPOINT ["sandbox"]

@@ -605,6 +605,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "A run to execute, with its version's component.",
@@ -618,6 +628,16 @@
           },
           "204": {
             "description": "No run is queued."
+          },
+          "400": {
+            "description": "The component named is no SHA-256.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "401": {
             "description": "No key, or one that is no caller's and not of a project key's form.",
@@ -1019,10 +1039,18 @@
             "description": "The tool's output, or why its run failed, waits or diverged; a tool that returned more is\nreported `failed` with `the tool's output is too large`.",
             "maxLength": 65536
           },
+          "refused": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The functions of the system a script asked for and was refused, by name.",
+            "maxItems": 16
+          },
           "run_micros": {
             "type": "integer",
             "format": "int64",
-            "description": "The attempt's time in `sandbox`, from taking the run to its end, its start included.",
+            "description": "The attempt's time in `sandbox`, from taking the run to its end, its start included; for a\nscript, without its waits for the tools it called.",
             "minimum": 0
           },
           "startup_micros": {
@@ -1053,6 +1081,100 @@
           }
         ]
       },
+      "ScriptTool": {
+        "type": "object",
+        "description": "A tool a script may call: its name, its input's fields in the order a call with no names gives\nthem, and its description.",
+        "required": [
+          "name",
+          "fields",
+          "description"
+        ],
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "description": "Lists the notes.",
+            "fields": [
+              "page"
+            ],
+            "name": "list_notes"
+          }
+        ]
+      },
+      "ScriptWork": {
+        "type": "object",
+        "description": "The script of a run: its text, the tools it may call, and what makes it repeat itself when it\nruns again.",
+        "required": [
+          "text",
+          "tools",
+          "unix_seconds",
+          "seed",
+          "component_sha256"
+        ],
+        "properties": {
+          "component_sha256": {
+            "type": "string",
+            "description": "The SHA-256 of the component it first ran on, in lowercase hexadecimal: the only one it goes\non with.",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "seed": {
+            "type": "string",
+            "description": "The 32 bytes its random numbers come from, in unpadded base64url.",
+            "maxLength": 43,
+            "minLength": 43
+          },
+          "text": {
+            "type": "string",
+            "description": "At most 65,536 bytes of UTF-8.",
+            "maxLength": 65536
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScriptTool"
+            }
+          },
+          "unix_seconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The time the script reads, fixed when it first ran.",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "component_sha256": "9f2c1d0e8b7a6f5e4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f10",
+            "seed": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+            "text": "len(list_notes(page=1))",
+            "tools": [
+              {
+                "description": "Lists the notes.",
+                "fields": [
+                  "page"
+                ],
+                "name": "list_notes"
+              }
+            ],
+            "unix_seconds": 1798545600
+          }
+        ]
+      },
       "Work": {
         "type": "object",
         "description": "One run handed out to `sandbox`: its tool, the input it runs with, and its version with the\nSHA-256 of the component that version's build kept, which `sandbox` loads its tool from. Each\ncall the tool makes is asked for on its own.",
@@ -1076,6 +1198,17 @@
           "run_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "script": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ScriptWork",
+                "description": "The script to run, for a run of one, whose `tool` is then `run_script` and `input` empty."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "tool": {
             "type": "string",
@@ -1108,7 +1241,48 @@
             },
             "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
             "tool": "add_note"
+          },
+          {
+            "input": {},
+            "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
+            "script": {
+              "component_sha256": "9f2c1d0e8b7a6f5e4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f10",
+              "seed": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+              "text": "len(list_notes(page=1))",
+              "tools": [
+                {
+                  "description": "Lists the notes.",
+                  "fields": [
+                    "page"
+                  ],
+                  "name": "list_notes"
+                }
+              ],
+              "unix_seconds": 1798545600
+            },
+            "tool": "run_script"
           }
+        ]
+      },
+      "WorkRequest": {
+        "type": "object",
+        "description": "Asks for work. A script is handed out only when the component that runs new ones is named.",
+        "properties": {
+          "script_component_sha256": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The SHA-256 of the component this `sandbox` runs new scripts on, in lowercase hexadecimal;\nabsent while it has no room for one more script.",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "script_component_sha256": "9f2c1d0e8b7a6f5e4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f10"
+          },
+          {}
         ]
       }
     },

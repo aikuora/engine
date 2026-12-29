@@ -14,6 +14,7 @@ mod model_call;
 mod models;
 mod oidc;
 mod requests;
+mod scripts;
 mod sealed;
 #[cfg(any(test, feature = "signing"))]
 mod signing;
@@ -49,6 +50,10 @@ pub use requests::{
     CallClaims, ModelClaims, OidcClaims, REQUEST_ALGORITHM, REQUEST_LEEWAY_SECONDS,
     REQUEST_LIFETIME_SECONDS, REQUEST_TYPE, RequestClaims, RequestHeader, RequestPurpose,
     SIGNED_REQUEST_EXAMPLE, SIGNED_REQUEST_MAX_CHARS, signed_request,
+};
+pub use scripts::{
+    AskedTool, SCRIPT_CALLS_MAX, SCRIPT_INPUT_MAX_BYTES, SCRIPT_MAX_BYTES, ScriptTool, ScriptWork,
+    ToolDecision, WorkRequest,
 };
 pub use sealed::{
     ProviderKind, Purpose, SEALED_FORMAT, SEALED_MAX_BYTES, SEALED_SCHEMA_REF, Sealed, sealed_info,
@@ -175,6 +180,18 @@ pub struct Recorded {
         "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
         "tool": "add_note",
         "input": {"text": "hello"}
+    }),
+    json!({
+        "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
+        "tool": "run_script",
+        "input": {},
+        "script": {
+            "text": "len(list_notes(page=1))",
+            "tools": [{"name": "list_notes", "fields": ["page"], "description": "Lists the notes."}],
+            "unix_seconds": 1_798_545_600,
+            "seed": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+            "component_sha256": "9f2c1d0e8b7a6f5e4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f10"
+        }
     })
 ))]
 pub struct Work {
@@ -194,6 +211,9 @@ pub struct Work {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(pattern = "^[0-9a-f]{64}$")]
     pub component_sha256: Option<String>,
+    /// The script to run, for a run of one, whose `tool` is then `run_script` and `input` empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script: Option<ScriptWork>,
 }
 
 /// The output of a run whose tool returned more than `RunResult`'s `output` may hold: the run is
@@ -218,8 +238,13 @@ pub struct RunResult {
     #[schema(max_length = 65536)]
     pub output: String,
     pub startup_micros: u64,
-    /// The attempt's time in `sandbox`, from taking the run to its end, its start included.
+    /// The attempt's time in `sandbox`, from taking the run to its end, its start included; for a
+    /// script, without its waits for the tools it called.
     pub run_micros: u64,
+    /// The functions of the system a script asked for and was refused, by name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schema(max_items = 16)]
+    pub refused: Vec<String>,
 }
 
 /// Whether `text` is a UUID in the 8-4-4-4-12 hexadecimal form, in any case, as every id in the
@@ -286,6 +311,11 @@ mod tests {
         declares_its_examples::<Credential>();
         declares_its_examples::<ProjectKey>();
         declares_its_examples::<Work>();
+        declares_its_examples::<WorkRequest>();
+        declares_its_examples::<ScriptWork>();
+        declares_its_examples::<ScriptTool>();
+        declares_its_examples::<AskedTool>();
+        declares_its_examples::<ToolDecision>();
         declares_its_examples::<AskedCall>();
         declares_its_examples::<CallDecision>();
         declares_its_examples::<RunResult>();
@@ -312,6 +342,8 @@ mod tests {
             (AskedCall::schema(), "endpoint", CALL_ENDPOINT_MAX_CHARS),
             (AskedCall::schema(), "body", CALL_BODY_MAX_BYTES),
             (Call::schema(), "body", CALL_BODY_MAX_BYTES),
+            (ScriptWork::schema(), "text", SCRIPT_MAX_BYTES),
+            (AskedTool::schema(), "input", SCRIPT_INPUT_MAX_BYTES),
             (RecordedCall::schema(), "facts", CALL_BODY_MAX_BYTES),
             (BuildResult::schema(), "manifest", MANIFEST_MAX_BYTES),
             (BuildResult::schema(), "refusal", REFUSAL_MAX_CHARS),
@@ -427,6 +459,9 @@ mod tests {
         round_trip::<Credential>(credential, "Credential").unwrap();
         round_trip::<ProjectKey>(credential, "ProjectKey").unwrap();
         round_trip::<Work>("internal/work.openapi.json", "Work").unwrap();
+        round_trip::<WorkRequest>("internal/work.openapi.json", "WorkRequest").unwrap();
+        round_trip::<ScriptWork>("internal/work.openapi.json", "ScriptWork").unwrap();
+        round_trip::<ScriptTool>("internal/work.openapi.json", "ScriptTool").unwrap();
         round_trip::<RunResult>("internal/work.openapi.json", "RunResult").unwrap();
         round_trip::<AskedCall>("internal/work.openapi.json", "AskedCall").unwrap();
         round_trip::<CallDecision>("internal/work.openapi.json", "CallDecision").unwrap();

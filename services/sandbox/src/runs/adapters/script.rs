@@ -1,0 +1,263 @@
+//! An agent's scripts, run by `CPython` as one WebAssembly component that comes in `sandbox`'s image:
+//! compiled the first time one of the project's scripts needs it and kept as a tool's component is.
+//! Each attempt goes in a fresh store and instance of its own, cut at its limits, and reaches only
+//! the agent's tools, through `conductor`, and the little of a system that `system` answers.
+
+mod host;
+mod system;
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+use serde::de::IgnoredAny;
+use tokio::sync::OnceCell;
+use wasmtime::component::{Component, HasSelf, Linker};
+use wasmtime::{Engine, Store, Trap};
+
+use super::super::domain::{
+    ENGINE_CHANGED, Script as Work, ScriptEnded, ScriptLimits, ScriptRun, ScriptStop,
+};
+use super::super::ports::{PortError, ScriptCalls, ScriptRuntime, Signals};
+use super::kept::Kept;
+use super::limits::Bounded;
+use host::{Script, ScriptHost, Tool, Waited};
+use system::System;
+
+/// What the file of a component's SHA-256 adds to the component's own name.
+const SHA256_SUFFIX: &str = ".sha256";
+
+/// The component of `sandbox`'s image that runs scripts: its file and its SHA-256.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScriptComponent {
+    path: PathBuf,
+    pub sha256: String,
+}
+
+impl ScriptComponent {
+    /// The component in the file `path`, by the SHA-256 the build wrote beside it.
+    pub fn at(path: &Path) -> Result<Self, PortError> {
+        let mut beside = path.as_os_str().to_owned();
+        beside.push(SHA256_SUFFIX);
+        let sha256 = std::fs::read_to_string(beside).unwrap_or_default();
+        if !protocol::is_sha256(&sha256) {
+            return Err(PortError(format!(
+                "`{}` has no SHA-256 beside it",
+                path.display()
+            )));
+        }
+        Ok(Self {
+            path: path.to_owned(),
+            sha256,
+        })
+    }
+}
+
+pub struct PythonRuntime {
+    engine: Engine,
+    component: ScriptComponent,
+    kept: Kept,
+    limits: ScriptLimits,
+    loaded: OnceCell<Component>,
+}
+
+impl PythonRuntime {
+    /// The runtime of a project's scripts on `component`, compiled once and kept in `kept`, each
+    /// attempt within `limits`.
+    pub fn new(
+        component: ScriptComponent,
+        kept: Kept,
+        limits: ScriptLimits,
+    ) -> Result<Self, wasmtime::Error> {
+        Ok(Self {
+            engine: super::engine::ticking()?,
+            component,
+            kept,
+            limits,
+            loaded: OnceCell::new(),
+        })
+    }
+
+    /// The component, compiled or taken from its kept file by the first script, on a blocking
+    /// thread while the runs beside it go on.
+    async fn loaded(&self) -> Result<Component, PortError> {
+        let loading = || async {
+            let (engine, kept) = (self.engine.clone(), self.kept.clone());
+            let component = self.component.clone();
+            tokio::task::spawn_blocking(move || load(&engine, &kept, &component))
+                .await
+                .map_err(|_| not_loaded())?
+        };
+        self.loaded.get_or_try_init(loading).await.cloned()
+    }
+
+    /// A fresh store for one attempt at `work`, within this runtime's limits from now.
+    fn store<C: ScriptCalls>(
+        &self,
+        work: &Work,
+        (calls, signals): (C, Signals),
+        clock: &OwnTime,
+    ) -> Store<ScriptHost<C>> {
+        let host = ScriptHost {
+            run_id: work.run_id.clone(),
+            calls,
+            signals,
+            system: System::at(work.moment),
+            memory: Bounded::new(self.limits.memory_bytes),
+            limits: self.limits,
+            waited: Arc::clone(&clock.waited),
+            made: 0,
+            printed: String::new(),
+            printed_bytes: 0,
+            refused: Vec::new(),
+            stopped: None,
+        };
+        let mut store = Store::new(&self.engine, host);
+        store.limiter(|host| &mut host.memory);
+        let (clock, limit) = (
+            clock.clone(),
+            Duration::from_millis(self.limits.time_millis),
+        );
+        super::engine::cut(&mut store, move || clock.spent() < limit);
+        store
+    }
+}
+
+/// `component` from its kept file, or from its own, once its bytes have its SHA-256.
+fn load(engine: &Engine, kept: &Kept, component: &ScriptComponent) -> Result<Component, PortError> {
+    if let Some(found) = kept.find(engine, &component.sha256) {
+        return Ok(found);
+    }
+    let bytes = std::fs::read(&component.path).map_err(|_| not_loaded())?;
+    if crate::digest::sha256(&bytes) != component.sha256 {
+        return Err(not_loaded());
+    }
+    kept.compile(engine, &component.sha256, &bytes)
+        .map_err(|_| not_loaded())
+}
+
+fn not_loaded() -> PortError {
+    PortError("the component that runs scripts could not be loaded".to_owned())
+}
+
+/// An attempt's own time: since it began, without its waits for tools.
+#[derive(Clone)]
+struct OwnTime {
+    began: Instant,
+    waited: Waited,
+}
+
+impl OwnTime {
+    fn starting() -> Self {
+        Self {
+            began: Instant::now(),
+            waited: Arc::new(AtomicU64::new(0)),
+        }
+    }
+
+    fn spent(&self) -> Duration {
+        let waited = Duration::from_micros(self.waited.load(Ordering::Relaxed));
+        self.began.elapsed().saturating_sub(waited)
+    }
+}
+
+impl ScriptRuntime for PythonRuntime {
+    fn component_sha256(&self) -> &str {
+        &self.component.sha256
+    }
+
+    async fn run<C: ScriptCalls>(
+        &self,
+        work: &Work,
+        calls: C,
+        signals: Signals,
+    ) -> Result<ScriptRun, PortError> {
+        if work.component_sha256 != self.component.sha256 {
+            return Err(PortError(ENGINE_CHANGED.to_owned()));
+        }
+        let asked = Instant::now();
+        let component = self.loaded().await?;
+        let mut linker = Linker::new(&self.engine);
+        host::add_to_linker::<_, HasSelf<_>>(&mut linker, |host: &mut ScriptHost<C>| host)
+            .and_then(|()| system::link(&self.engine, &mut linker, &component))
+            .map_err(|_| not_loaded())?;
+        let clock = OwnTime::starting();
+        let mut store = self.store(work, (calls, signals), &clock);
+        let tools: Vec<Tool> = work.tools.iter().map(tool).collect();
+        let mut startup_micros = 0;
+        let ran = match Script::instantiate_async(&mut store, &component, &linker).await {
+            Ok(script) => {
+                startup_micros = micros(asked.elapsed());
+                script.call_run(&mut store, &tools, &work.text).await
+            }
+            Err(error) => Err(error),
+        };
+        let own_micros = micros(clock.spent());
+        let host = store.into_data();
+        Ok(ScriptRun {
+            ended: ended_as(ran, &host),
+            printed: host.printed,
+            refused: host.refused,
+            startup_micros,
+            own_micros,
+        })
+    }
+}
+
+fn tool(tool: &super::super::domain::ScriptTool) -> Tool {
+    Tool {
+        name: tool.name.clone(),
+        fields: tool.fields.clone(),
+        description: tool.description.clone(),
+    }
+}
+
+fn micros(time: Duration) -> u64 {
+    u64::try_from(time.as_micros()).unwrap_or(u64::MAX)
+}
+
+/// What `script`'s `run` gives: the script's value, or its own error.
+type Ran = wasmtime::Result<Result<String, host::Failure>>;
+
+/// How the attempt that gave `ran` ended. A limit reached ends it whatever it gave.
+fn ended_as<C>(ran: Ran, host: &ScriptHost<C>) -> ScriptEnded {
+    if let Some(stop) = stop_of(&ran, host) {
+        return ScriptEnded::Stopped(stop);
+    }
+    match ran {
+        Ok(Ok(value)) if serde_json::from_str::<IgnoredAny>(&value).is_ok() => {
+            ScriptEnded::Returned(value)
+        }
+        Ok(Err(failure)) => ScriptEnded::Failed {
+            message: failure.message,
+            line: failure.line,
+        },
+        Ok(Ok(_)) | Err(_) => ScriptEnded::Failed {
+            message: "the script stopped with an error".to_owned(),
+            line: None,
+        },
+    }
+}
+
+/// What stopped the attempt that gave `ran`, if anything did.
+fn stop_of<C>(ran: &Ran, host: &ScriptHost<C>) -> Option<ScriptStop> {
+    if host.stopped.is_some() {
+        return host.stopped;
+    }
+    if host.memory.reached {
+        return Some(ScriptStop::Memory);
+    }
+    match ran {
+        Ok(Ok(value)) if value.len() + host.printed_bytes > host.limits.output_bytes => {
+            Some(ScriptStop::Output)
+        }
+        Err(error) if matches!(error.downcast_ref(), Some(Trap::Interrupt)) => {
+            Some(ScriptStop::Time)
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests;
