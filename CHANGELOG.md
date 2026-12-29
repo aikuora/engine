@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/aikuora/engine/compare/engine-v0.2.0...engine-v0.2.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* let a release run its checks without the plugin registry ([#19](https://github.com/aikuora/engine/issues/19)) ([4fc5605](https://github.com/aikuora/engine/commit/4fc5605fccc8cf714478bc412b7d7e0d46f90878))
+
 ## [0.2.0](https://github.com/aikuora/engine/compare/engine-v0.1.0...engine-v0.2.0) (2026-12-29)
 
 
