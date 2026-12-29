@@ -777,8 +777,9 @@ session step; `sandbox` is handed it only when it names the component its script
 - **A script that is no replay of its earlier attempt** ends `diverged`: it asks for something else at
   a place, skips one, or ends with fewer calls. One whose component is not to be had, or no longer
   runs, ends failed with the output `engine_changed`.
-- **Once a script ended**, a run it started that is still queued or waits fails, its approval cancelled,
-  and one still running makes no more calls.
+- **Once a script ended**, a run it started that is still queued fails, and one still running makes no
+  more calls. When its own attempt ended it, by failing for one, a run that waits fails too, and its
+  approval is cancelled.
 
 Every record entry of a script's run and of the runs it started names the script's SHA-256, and each
 function of the system it asked for and was refused is an `attempt.refused` entry with that function's
