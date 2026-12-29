@@ -47,6 +47,7 @@ const RECORDED = {
   "connection.udp_ipv6": 1,
   "connection.other": 1,
   "system_call.unshare": 2,
+  "system_call.prctl": 1,
   "system_call.mount": 1,
   "system_call.umount2": 1,
   "system_call.chroot": 1,
@@ -56,6 +57,10 @@ const RECORDED = {
   "system_call.mknodat": 1,
   "system_call.setuid": 1,
 };
+/** The kinds that count the fifty calls of threads that end with most still unanswered, and the two
+ * of `unshare` alone: one whose caller ended before it was read has no name. */
+const ENDED = ["system_call.unshare", "system_call.unknown"];
+const ENDED_LEAST = 52;
 const NO_CAPABILITY = "0000000000000000";
 
 /** Each kind of attempt refused, with its project and how many times, one row per entry of the
@@ -140,7 +145,10 @@ export async function attacked(
       .poll(
         async () => {
           const refused = await refusedIn(stack, each);
-          return Object.entries(RECORDED).filter(([tried, least]) => (refused[tried] ?? 0) < least);
+          const met = (tried: string) => refused[tried] ?? 0;
+          const missing = Object.entries(RECORDED).filter(([tried, least]) => met(tried) < least);
+          const ended = ENDED.reduce((total, tried) => total + met(tried), 0);
+          return ended < ENDED_LEAST ? [...missing, ["ended unanswered", ended]] : missing;
         },
         { timeout: 30_000 },
       )

@@ -26,7 +26,7 @@ protocol.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 # The walls around each project's process.
 libseccomp.workspace = true
-nix = { workspace = true, features = ["mount", "poll", "process", "sched", "socket", "uio", "user"] }
+nix = { workspace = true, features = ["mount", "poll", "process", "resource", "sched", "signal", "socket", "uio", "user"] }
 
 [dev-dependencies]
 # Requests signed as `conductor` signs them, under a key made for the tests.

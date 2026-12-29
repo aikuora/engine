@@ -19,6 +19,7 @@ mod conductor;
 mod config;
 mod digest;
 mod keys;
+mod limits;
 mod project;
 mod runs;
 mod supervisor;
@@ -215,7 +216,10 @@ async fn serve(project: Option<&str>) -> anyhow::Result<()> {
     let settings = ::config::environment();
     let config = Config::read(&settings)?;
     match project {
-        None => supervise(&config, Supervising::read(&settings)?).await,
+        None => {
+            limits::raise_open_files()?;
+            supervise(&config, Supervising::read(&settings)?).await
+        }
         Some(project) => work(config, project).await,
     }
 }

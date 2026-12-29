@@ -16,16 +16,20 @@ pub struct Ports<I, W, R> {
 }
 
 /// One round: starts a process for each project with work and none running; how many it started.
+/// One that does not start keeps no other from starting, and its error is given once all were tried.
 pub async fn supervise<I: WorkIndex, W: Workers, R>(
     ports: &mut Ports<I, W, R>,
 ) -> Result<usize, PortError> {
     let with_work = ports.index.projects_with_work().await?;
     let running = ports.workers.running();
     let chosen = to_start(&with_work, &running);
+    let mut outcome = Ok(chosen.len());
     for project in &chosen {
-        ports.workers.start(project).await?;
+        if let Err(error) = ports.workers.start(project).await {
+            outcome = Err(error);
+        }
     }
-    Ok(chosen.len())
+    outcome
 }
 
 /// Reports what was refused since the last report, by project. What `conductor` did not take is kept
@@ -75,6 +79,8 @@ mod tests {
         alive: BTreeSet<String>,
         started: Vec<String>,
         refused: BTreeMap<String, Tally>,
+        /// The projects whose process does not start.
+        broken: BTreeSet<String>,
     }
 
     /// A record that takes nothing while it is down.
@@ -106,6 +112,9 @@ mod tests {
         }
 
         fn start(&mut self, project: &str) -> impl Future<Output = Result<(), PortError>> + Send {
+            if self.broken.contains(project) {
+                return ready(Err(PortError(format!("{project} did not start"))));
+            }
             self.alive.insert(project.to_owned());
             self.started.push(project.to_owned());
             ready(Ok(()))
@@ -135,6 +144,19 @@ mod tests {
         ports.workers.alive.remove(FIRST);
         assert_eq!(supervise(&mut ports).await.unwrap(), 1);
         assert_eq!(ports.workers.started, [FIRST, SECOND, FIRST]);
+    }
+
+    #[tokio::test]
+    async fn a_project_whose_process_does_not_start_keeps_no_other_from_starting() {
+        let mut ports = Ports {
+            index: FakeIndex(vec![FIRST.to_owned(), SECOND.to_owned()]),
+            workers: FakeWorkers::default(),
+            record: FakeRecord::default(),
+        };
+        ports.workers.broken.insert(FIRST.to_owned());
+        let error = supervise(&mut ports).await.unwrap_err();
+        assert_eq!(error.to_string(), format!("{FIRST} did not start"));
+        assert_eq!(ports.workers.started, [SECOND]);
     }
 
     #[tokio::test]

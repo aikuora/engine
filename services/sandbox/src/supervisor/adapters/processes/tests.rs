@@ -125,7 +125,7 @@ async fn a_process_that_exited_is_forgotten_with_its_home() {
     let folder = folder("exit");
     let mut processes = processes(stand_in("exit", "cat > /dev/null"), &folder);
     processes.start(FIRST).await.unwrap();
-    let home = processes.children[FIRST].home.clone();
+    let home = processes.children[FIRST].folders.home.clone();
     assert!(home.is_dir());
     exited(&mut processes, FIRST).await;
     assert_eq!(processes.running(), BTreeSet::new());
@@ -156,7 +156,7 @@ async fn a_warden_is_told_its_project_s_program_its_user_and_the_folders_only_th
     for project in [FIRST, SECOND] {
         processes.start(project).await.unwrap();
         exited(&mut processes, project).await;
-        let home = processes.children[project].home.clone();
+        let home = processes.children[project].folders.home.clone();
         let plan = plan(&home);
         assert_eq!(plan.program, Path::new(PROGRAM));
         assert_eq!(plan.arguments, ["project", project]);
@@ -228,6 +228,14 @@ async fn a_kept_folder_that_is_a_link_starts_no_process() {
 }
 
 #[tokio::test]
+async fn a_process_that_does_not_start_leaves_no_folder_but_its_kept_one() {
+    let folder = folder("absent");
+    let mut processes = processes(folder.join("no-warden"), &folder);
+    assert!(processes.start(FIRST).await.is_err());
+    assert_eq!(std::fs::read_dir(folder.join("homes")).unwrap().count(), 0);
+}
+
+#[tokio::test]
 async fn the_keys_reach_a_project_process_only_on_its_standard_input() {
     let folder = folder("key");
     let script =
@@ -235,7 +243,7 @@ async fn the_keys_reach_a_project_process_only_on_its_standard_input() {
     let mut processes = processes(stand_in("key", script), &folder);
     processes.start(FIRST).await.unwrap();
     exited(&mut processes, FIRST).await;
-    let home = processes.children[FIRST].home.clone();
+    let home = processes.children[FIRST].folders.home.clone();
     let (kept, conductor) = (main_key().of_project(FIRST), root().of_project(FIRST));
     let mut input = kept.bytes().to_vec();
     input.extend_from_slice(conductor.bytes());
