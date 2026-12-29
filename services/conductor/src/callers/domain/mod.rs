@@ -14,6 +14,9 @@ const PROJECT_KEY_BYTES: usize = 32;
 const PROJECT_ROUTES: &str = "/internal/v1/projects/";
 /// The list of projects with work, which `sandbox`'s main process asks for.
 const WORK_INDEX: &str = "/internal/v1/work/projects";
+/// The one route below a project's that its own process may not call: what the walls around that
+/// process refused, which `sandbox`'s main process reports.
+const ATTEMPTS: &str = "attempts";
 /// The record's routes, each with what is below it, which `egress` asks.
 const RECORD_ROUTES: [&str; 2] = ["/internal/v1/records", "/internal/v1/model-calls"];
 
@@ -32,8 +35,15 @@ impl<'a> Expected<'a> {
     /// The caller the route at `path` answers; `None` for a path of no internal route.
     pub fn of(path: &'a str) -> Option<Self> {
         if let Some(rest) = path.strip_prefix(PROJECT_ROUTES) {
-            let project = rest.split('/').next().filter(|id| !id.is_empty())?;
-            return Some(Self::Project(project));
+            let (project, below) = rest.split_once('/').unwrap_or((rest, ""));
+            if project.is_empty() {
+                return None;
+            }
+            return Some(if below == ATTEMPTS {
+                Self::Sandbox
+            } else {
+                Self::Project(project)
+            });
         }
         if path == WORK_INDEX {
             return Some(Self::Sandbox);

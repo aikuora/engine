@@ -2,12 +2,14 @@
 //! calls allows it and as the step it is, recording what happened and who did it, and counting the
 //! refused sign-ins of a person. A model call and its outcome are recorded in `models`, a
 //! connector call's outcome in `outcomes`, an approval's answer and a person's refusals in `acts`,
-//! and a run's first start and each attempt's end in `attempts`.
+//! a run's first start and each attempt's end in `attempts`, and what the walls around a project's
+//! process refused in `walls`.
 
 mod acts;
 mod attempts;
 mod models;
 mod outcomes;
+mod walls;
 
 pub use acts::{
     Answered, Change, Refused, record_act, record_answer, record_call_refused,
@@ -19,6 +21,7 @@ pub use models::{
     record_model_call, record_outcome, session_model_steps,
 };
 pub use outcomes::{record_call_outcome, step_answer};
+pub use walls::record_attempts;
 
 use crate::database::{StoreError, Work};
 use crate::governance::{Endpoint, ToolName};

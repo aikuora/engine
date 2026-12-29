@@ -2,14 +2,91 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Work",
-    "description": "sandbox asks conductor which projects have work, then for a project's next run or build, asks before each call a run makes whether it may leave and with which request, signed by conductor, which sandbox carries to egress as it is, and returns how each run and build ended. A build sends the component it compiled, then its result, which names that component's SHA-256; a run names its version and that SHA-256, and sandbox reads the version's component when it has not kept it compiled. Only sandbox's main process, with its key, reads which projects have work, and each project's routes answer only that project's process, with the project's own key.",
+    "description": "sandbox asks conductor which projects have work, then for a project's next run or build, asks before each call a run makes whether it may leave and with which request, signed by conductor, which sandbox carries to egress as it is, and returns how each run and build ended. A build sends the component it compiled, then its result, which names that component's SHA-256; a run names its version and that SHA-256, and sandbox reads the version's component when it has not kept it compiled. sandbox also reports what the walls around a project's process refused, which conductor records. Only sandbox's main process, with its key, reads which projects have work and reports those refusals, and each project's other routes answer only that project's process, with the project's own key.",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "version": "0.6.2"
+    "version": "0.7.0"
   },
   "paths": {
+    "/internal/v1/projects/{project_id}/attempts": {
+      "post": {
+        "summary": "Records what the walls around the project's process refused since `sandbox` last reported, one\nentry per kind of attempt. A report whose answer was lost is sent again and recorded again, so\nan attempt may be counted twice and never missed.",
+        "operationId": "recordAttempts",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefusedAttempts"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Recorded."
+          },
+          "400": {
+            "description": "No attempt, more than 512, one refused no times, or one whose code names no connection or system call.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No key, or one that is no caller's and not of a project key's form.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Another caller's key: `egress`'s, or a project's own key, this project's included, which is any key of a project key's form.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The project id is malformed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sandbox": []
+          }
+        ]
+      }
+    },
     "/internal/v1/projects/{project_id}/builds/next": {
       "get": {
         "summary": "The project's oldest version still building. Asking changes nothing, so a build whose process\nstopped before answering is handed out again.",
@@ -858,6 +935,66 @@
           }
         ]
       },
+      "RefusedAttempt": {
+        "type": "object",
+        "description": "One kind of attempt and how many times it was refused.",
+        "required": [
+          "tried",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "tried": {
+            "type": "string",
+            "description": "What was tried: a connection outside, by its kind and never its address, or a call to Linux,\nby its name.",
+            "maxLength": 64,
+            "pattern": "^(connection|system_call)\\.[a-z0-9_]+$"
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "count": 1,
+            "tried": "connection.udp_ipv4"
+          }
+        ]
+      },
+      "RefusedAttempts": {
+        "type": "object",
+        "description": "What the walls around one project's process refused since the last report, each kind once.",
+        "required": [
+          "attempts"
+        ],
+        "properties": {
+          "attempts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RefusedAttempt"
+            },
+            "maxItems": 512,
+            "minItems": 1
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "attempts": [
+              {
+                "count": 3,
+                "tried": "connection.tcp_ipv4"
+              },
+              {
+                "count": 1,
+                "tried": "system_call.ptrace"
+              }
+            ]
+          }
+        ]
+      },
       "RunResult": {
         "type": "object",
         "description": "How a run's attempt ended: its tool returned or failed, which ends the run; one of its calls\nwaits for its approval, which ends only the attempt; or a replayed call differed from the step\nsaved at its sequence, which ends the run with no new effect.",
@@ -979,7 +1116,7 @@
       "project": {
         "type": "http",
         "scheme": "bearer",
-        "description": "A project's own key, the HMAC-SHA256 of its id under `sandbox`'s key, in unpadded base64url, which only that project's process holds and only that project's routes take."
+        "description": "A project's own key, the HMAC-SHA256 of its id under `sandbox`'s key, in unpadded base64url, which only that project's process holds and only that project's routes take, all but the one for its refused attempts."
       },
       "sandbox": {
         "type": "http",

@@ -7,3 +7,4 @@ pub mod postgres;
 mod session_steps;
 #[cfg(test)]
 pub mod turns;
+pub mod walls;

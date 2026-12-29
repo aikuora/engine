@@ -54,6 +54,11 @@ const HAND_OUT_WORK: Operation = Operation {
     method: "POST",
     path: "/internal/v1/projects/{project_id}/work",
 };
+const REPORT_ATTEMPTS: Operation = Operation {
+    contract: WORK,
+    method: "POST",
+    path: "/internal/v1/projects/{project_id}/attempts",
+};
 const FINISH_RUN: Operation = Operation {
     contract: WORK,
     method: "POST",
@@ -237,6 +242,22 @@ fn answer_choosing(project: &str, tool: &str) -> Value {
         "text": "", "choices": [{"id": "toolu_1", "tool": tool, "input": {}}],
         "replay": {}, "finish": "tool_calls", "usage": {}
     }}})
+}
+
+#[tokio::test]
+async fn refusals_of_reported_attempts_are_declared() {
+    let (_, internal) = without_store().await;
+    let tried = |tried: &str| Some(json!({"attempts": [{"tried": tried, "count": 1}]}));
+    for (project, body, expected) in [
+        ("nope", tried("system_call.ptrace"), 404),
+        (PROJECT, tried("file.passwd"), 400),
+        (PROJECT, Some(json!({"attempts": []})), 400),
+    ] {
+        assert_eq!(
+            status(&internal, &REPORT_ATTEMPTS, &[project], body).await,
+            expected
+        );
+    }
 }
 
 #[tokio::test]

@@ -2,7 +2,7 @@
 //! call before it leaves, each one's outcome once, an external call's as its step's answer, each
 //! run's first start and how each of its attempts ended, what each project admin did, each refusal
 //! a revocation caused, and each refusal of a known person, up to a cap per person, with the usage
-//! each entry meters; and the state changes of projects, their deploy credentials and versions. Each
+//! each entry meters; what the walls around a project's process refused; and the state changes of projects, their deploy credentials and versions. Each
 //! project's entries are numbered in the order they commit, with no gap. Its public interface is
 //! what this file re-exports.
 
@@ -16,6 +16,7 @@ pub use adapters::logged::logged;
 pub use adapters::postgres::PgRecord;
 #[cfg(test)]
 pub use adapters::turns as testing;
+pub use adapters::walls::attempts_router;
 pub use application::{
     Answered, Change, Refused, call_facts, lose_model_call, model_call_limit, model_calls_settled,
     record_act, record_answer, record_attempt, record_call_refused, record_caller_refused,

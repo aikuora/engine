@@ -86,6 +86,7 @@ const KEEP: Operation = operation(
     "/internal/v1/projects/{project_id}/builds/{version_id}/component",
 );
 const PROJECTS_WITH_WORK: Operation = operation(WORK, "GET", "/internal/v1/work/projects");
+const ATTEMPTS: Operation = operation(WORK, "POST", "/internal/v1/projects/{project_id}/attempts");
 const RECORD_ROUTES: [(Operation, &[&str]); 3] = [
     (operation(RECORD, "POST", "/internal/v1/records"), &[]),
     (operation(RECORD, "POST", "/internal/v1/model-calls"), &[]),
@@ -149,14 +150,19 @@ async fn a_project_s_routes_refuse_every_key_but_that_project_s_own() {
 }
 
 #[tokio::test]
-async fn the_list_of_projects_with_work_answers_only_sandbox_s_main_process() {
+async fn the_routes_of_sandbox_s_main_process_answer_no_one_else() {
     let door = door().await;
-    let route = (&PROJECTS_WITH_WORK, &[] as &[&str], false);
-    for key in UNKNOWN {
-        assert_eq!(asked(&door, route, key).await, 401, "{key:?}");
-    }
-    for key in [EGRESS_KEY.to_owned(), project_key(PROJECT)] {
-        assert_eq!(asked(&door, route, Some(&key)).await, 403, "{key}");
+    let routes: [(&Operation, &[&str], bool); 2] = [
+        (&PROJECTS_WITH_WORK, &[], false),
+        (&ATTEMPTS, &[PROJECT], true),
+    ];
+    for route in routes {
+        for key in UNKNOWN {
+            assert_eq!(asked(&door, route, key).await, 401, "{key:?}");
+        }
+        for key in [EGRESS_KEY.to_owned(), project_key(PROJECT)] {
+            assert_eq!(asked(&door, route, Some(&key)).await, 403, "{key}");
+        }
     }
 }
 

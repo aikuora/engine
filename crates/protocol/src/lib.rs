@@ -5,6 +5,7 @@
 //! it unchanged. Checking what the values mean is the receiving unit's job, helped by `is_uuid` for
 //! the format every id shares and `canonical` for the form a call's facts are in.
 
+mod attempts;
 mod builds;
 mod calls;
 mod credentials;
@@ -17,6 +18,7 @@ mod sealed;
 #[cfg(any(test, feature = "signing"))]
 mod signing;
 
+pub use attempts::{ATTEMPTS_MAX, RefusedAttempt, RefusedAttempts, TRIED_MAX_CHARS};
 pub use builds::{
     BUNDLE_MAX_BYTES, Build, BuildResult, COMPONENT_MAX_BYTES, COMPONENT_MEDIA_TYPE,
     MANIFEST_MAX_BYTES, ProjectsWithWork, REFUSAL_MAX_CHARS, is_sha256,
@@ -290,6 +292,8 @@ mod tests {
         declares_its_examples::<Build>();
         declares_its_examples::<BuildResult>();
         declares_its_examples::<ProjectsWithWork>();
+        declares_its_examples::<RefusedAttempts>();
+        declares_its_examples::<RefusedAttempt>();
         declares_its_examples::<OidcProviderRequest>();
         declares_its_examples::<OidcProvider>();
         declares_its_examples::<OidcTokenRequest>();
