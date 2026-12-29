@@ -65,23 +65,29 @@ pub struct Lodging {
     pub settings: Vec<(String, String)>,
 }
 
-/// A project process that was started, as its warden, which ends when it does; its home and the
-/// folder of its sockets; and what carries their connections.
-struct Started {
-    child: Child,
+/// The home of a project process and the folder of its sockets, removed when this is dropped: once
+/// it ended, or if it did not start.
+struct Folders {
     home: PathBuf,
     sockets: PathBuf,
-    _carriers: [Carrier; 2],
 }
 
-impl Started {
-    /// Removes its folders, once it ended or if it never started.
-    fn forgotten(&self) {
+impl Drop for Folders {
+    fn drop(&mut self) {
         // A folder that cannot be removed now goes with every other at the next start.
         for folder in [&self.home, &self.sockets] {
             let _removed = std::fs::remove_dir_all(folder);
         }
     }
+}
+
+/// A project process that was started, as its warden, which ends when it does; what carries the
+/// connections of its sockets; and its folders.
+struct Started {
+    child: Child,
+    _carriers: [Carrier; 2],
+    #[cfg_attr(not(test), expect(dead_code, reason = "dropping it removes them"))]
+    folders: Folders,
 }
 
 pub struct Processes {
@@ -133,9 +139,12 @@ impl Processes {
         arguments: Vec<String>,
     ) -> io::Result<(Started, ChildStdin, ChildStdout)> {
         let user = self.user()?;
-        let sockets = self.lodging.homes.join(format!("{}-out", user.0));
+        let folders = Folders {
+            home: self.lodging.homes.join(user.0.to_string()),
+            sockets: self.lodging.homes.join(format!("{}-out", user.0)),
+        };
         let mut read = self.lodging.read.clone();
-        read.push(sockets.clone());
+        read.push(folders.sockets.clone());
         let plan = Plan {
             program,
             arguments,
@@ -143,20 +152,19 @@ impl Processes {
             warden: self.user()?,
             read,
             kept: self.lodging.compiled.join(project),
-            home: self.lodging.homes.join(user.0.to_string()),
+            home: folders.home.clone(),
         };
         own(&plan.kept, user)?;
         own(&plan.home, user)?;
-        let carriers = self.carriers(&sockets)?;
-        let mut child = self.warden_of(&plan, &sockets)?.spawn()?;
+        let carriers = self.carriers(&folders.sockets)?;
+        let mut child = self.warden_of(&plan, &folders.sockets)?.spawn()?;
         let missing = || io::Error::other("its standard input or output is missing");
         let input = child.stdin.take().ok_or_else(missing)?;
         let output = child.stdout.take().ok_or_else(missing)?;
         let started = Started {
             child,
-            home: plan.home,
-            sockets,
             _carriers: carriers,
+            folders,
         };
         Ok((started, input, output))
     }
@@ -226,7 +234,7 @@ impl Processes {
         let (mut started, input, _output) = self.spawned(nothing, vec![PROVEN.to_owned()])?;
         drop(input);
         let ended = started.child.wait().await?;
-        started.forgotten();
+        drop(started);
         std::fs::remove_dir_all(self.lodging.compiled.join(PROVEN))?;
         if ended.success() {
             Ok(())
@@ -272,13 +280,8 @@ impl Workers for Processes {
     fn running(&mut self) -> BTreeSet<String> {
         // A process that exited, or whose state cannot be read, is forgotten, so its project can
         // be started again, and its home goes with it.
-        self.children.retain(|_, started| {
-            let runs = matches!(started.child.try_wait(), Ok(None));
-            if !runs {
-                started.forgotten();
-            }
-            runs
-        });
+        self.children
+            .retain(|_, started| matches!(started.child.try_wait(), Ok(None)));
         self.children.keys().cloned().collect()
     }
 

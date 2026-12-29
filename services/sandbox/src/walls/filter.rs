@@ -2,7 +2,7 @@
 //! the only file that uses the crate libseccomp, so another could take its place.
 //!
 //! A refused call waits in the kernel until whoever holds the filter's listener answers it, so the
-//! warden, which no project's code reaches, counts it before the caller learns it was refused. If
+//! warden, which no project's code reaches, reads and counts it before the caller learns it was refused. If
 //! the listener is gone, the kernel refuses the call by itself.
 
 use std::os::fd::RawFd;
@@ -16,7 +16,7 @@ use nix::errno::Errno;
 use nix::sched::CloneFlags;
 use nix::sys::socket::{AddressFamily, SockType};
 
-use super::calls::ALLOWED;
+use super::calls::{ALLOWED, OPTIONS};
 
 /// The calls that make a socket, or two joined, allowed for Unix sockets alone.
 const SOCKET: &str = "socket";
@@ -27,6 +27,11 @@ const CLONE: &str = "clone";
 /// Linux had none, and never recorded: the C library tries it first at each start of a process or
 /// thread, and goes on with `clone`.
 const CLONE3: &str = "clone3";
+/// The call that changes how this process runs, allowed for the harmless `OPTIONS` alone: another
+/// would load a filter of its own, whose refusals the warden never hears.
+const PRCTL: &str = "prctl";
+/// How the record names a call with no name, or one whose caller ended before it was read.
+pub const UNKNOWN: &str = "system_call.unknown";
 /// The bits of a socket's type that name it; the others are flags.
 const TYPE_BITS: u64 = 0xf;
 
@@ -46,20 +51,24 @@ pub fn load() -> anyhow::Result<RawFd> {
     loaded().context("the wall around connections and system calls could not be raised")
 }
 
-/// Allows in `filter` the calls a project's process needs, and `socket`, `socketpair` and `clone`
-/// with the arguments it uses.
+/// Allows in `filter` the calls a project's process needs, and `socket`, `socketpair`, `clone` and
+/// `prctl` with the arguments it uses.
 fn allow(filter: &mut ScmpFilterContext) -> anyhow::Result<()> {
     for name in ALLOWED.into_iter().flatten() {
         filter.add_rule(ScmpAction::Allow, ScmpSyscall::from_name(name)?)?;
     }
-    let unix = ScmpCompareOp::Equal;
     let family = u64::from(AddressFamily::Unix as u16);
     let none = ScmpCompareOp::MaskedEqual(namespaces()?);
-    for (name, compared, value) in [
-        (SOCKET, unix, family),
-        (PAIR, unix, family),
+    let equal = ScmpCompareOp::Equal;
+    let mut conditions = vec![
+        (SOCKET, equal, family),
+        (PAIR, equal, family),
         (CLONE, none, 0),
-    ] {
+    ];
+    for option in OPTIONS {
+        conditions.push((PRCTL, equal, u64::try_from(option)?));
+    }
+    for (name, compared, value) in conditions {
         let when = ScmpArgCompare::new(0, compared, value);
         filter.add_rule_conditional(ScmpAction::Allow, ScmpSyscall::from_name(name)?, &[when])?;
     }
@@ -78,25 +87,38 @@ fn namespaces() -> anyhow::Result<u64> {
     Ok(u64::try_from(flags.bits())?)
 }
 
-/// Waits for the next call the filter of `listener` refuses, refuses it, and tells what it tried,
-/// as the record names it.
+/// A call the filter refuses, read and not answered yet: its caller waits.
+pub struct Refused {
+    /// What it tried, as the record names it.
+    pub tried: String,
+    call: u64,
+}
+
+/// Waits for the next call the filter of `listener` refuses.
 ///
 /// # Errors
 ///
-/// When the caller ended before its call was read, or no process has the filter any more.
-pub fn refused(listener: RawFd) -> anyhow::Result<String> {
+/// When a call was made and its caller was interrupted or ended before it was read, once for each.
+pub fn next(listener: RawFd) -> anyhow::Result<Refused> {
     let call = ScmpNotifReq::receive(listener)?;
     let name = call.data.syscall.get_name_by_arch(call.data.arch).ok();
     let tried = match name.as_deref() {
         Some(SOCKET | PAIR) => connection(call.data.args[0], call.data.args[1] & TYPE_BITS),
         Some(name) => format!("system_call.{name}"),
-        None => "system_call.unknown".to_owned(),
+        None => UNKNOWN.to_owned(),
     };
-    let refusal =
-        ScmpNotifResp::new_error(call.id, -(Errno::EPERM as i32), ScmpNotifRespFlags::empty());
-    // A caller that ended meanwhile tried all the same.
+    Ok(Refused {
+        tried,
+        call: call.id,
+    })
+}
+
+/// Refuses `refused`, whose caller goes on with an error.
+pub fn refuse(listener: RawFd, refused: &Refused) {
+    let error = -(Errno::EPERM as i32);
+    let refusal = ScmpNotifResp::new_error(refused.call, error, ScmpNotifRespFlags::empty());
+    // A caller that ended meanwhile needs no answer.
     let _ended = refusal.respond(listener);
-    Ok(tried)
 }
 
 /// The kind of connection a socket of `family` and `kind` would open.

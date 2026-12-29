@@ -2,6 +2,8 @@
 //! Debian's shell use, on arm64 and x86-64, and nothing that mounts, traces, loads into the kernel,
 //! makes a namespace or takes a privilege. Each group says what it is for.
 
+use nix::libc::{PR_GET_NAME, PR_SET_NAME, PR_SET_VMA};
+
 /// Memory, threads and time.
 const MEMORY: &[&str] = &[
     "brk",
@@ -32,7 +34,6 @@ const MEMORY: &[&str] = &[
     "set_robust_list",
     "set_tid_address",
     "arch_prctl",
-    "prctl",
 ];
 /// Its files, which the root folder already narrows to its own.
 const FILES: &[&str] = &[
@@ -148,5 +149,8 @@ const PROCESSES: &[&str] = &[
     "waitid",
 ];
 
-/// Every call allowed whatever its arguments; `clone`, `socket` and `socketpair` depend on theirs.
+/// Every call allowed whatever its arguments; `clone`, `prctl`, `socket` and `socketpair` depend on
+/// theirs.
 pub const ALLOWED: [&[&str]; 4] = [MEMORY, FILES, TALK, PROCESSES];
+/// What it asks of `prctl`: a name for a thread or a piece of its memory.
+pub const OPTIONS: [i32; 3] = [PR_GET_NAME, PR_SET_NAME, PR_SET_VMA];

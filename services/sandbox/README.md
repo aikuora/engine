@@ -107,19 +107,24 @@ flowchart LR
 - **Connections.** Its network has nothing in it. The main process carries what connects at its two
   sockets to `conductor`'s internal listener and to `egress`, at most 256 connections at once per
   process, and reads none of it, since the project's process speaks TLS to the unit through them.
-  Any other socket is refused with `EPERM` before it exists.
+  Any other socket is refused with `EPERM` before it exists. At start the main process raises its
+  limit of open files to the most its container allows, since each connection takes two of them.
 - **System calls.** `calls.rs` lists what Wasmtime, Node with the compiler, tokio and the shell use;
-  any other is refused with `EPERM`, one of another architecture included. `clone` is allowed only
-  without a namespace's flag, and `clone3`, whose flags no filter can read, is answered `ENOSYS`, as
-  a Linux without it would, so the C library goes on with `clone`; that answer is not recorded.
-- **Record.** The warden refuses and counts each attempt, at most one each millisecond, so a flood of
-  them takes little of the processor from other projects, and tells the main process of the first at
-  once and of later ones together, every 5 seconds and when the process ends. The main process
-  reports them to `conductor` with `sandbox`'s own key, which no project's process holds, and keeps
-  them until they are taken: `connection.tcp_ipv4`, `connection.tcp_ipv6`, `connection.udp_ipv4`,
-  `connection.udp_ipv6` and `connection.other` for a socket, `system_call.<name>` for any other call
-  and `system_call.unknown` for one with no name. An attempt may be counted twice, when only
-  `conductor`'s answer was lost; what was not sent yet when `sandbox` itself is killed is lost.
+  any other is refused with `EPERM`, one of another architecture included. `prctl` is allowed only
+  to name threads and memory, so no process can load a filter that would answer before the warden
+  hears. `clone` is allowed only without a namespace's flag, and `clone3`, whose flags no filter can
+  read, is answered `ENOSYS`, as a Linux without it would, so the C library goes on with `clone`;
+  that answer is not recorded.
+- **Record.** The warden reads and counts each attempt as it comes and answers one each millisecond,
+  so a flood of them takes little of the processor from other projects. It tells the main process of
+  the first at once and of later ones together, every 5 seconds and when the process ends: number 1
+  ends only once no other call has been read for 50 ms, or after 10 seconds. The main process reports them to `conductor` with
+  `sandbox`'s own key, which no project's process holds, and keeps them until they are taken:
+  `connection.tcp_ipv4`, `connection.tcp_ipv6`, `connection.udp_ipv4`, `connection.udp_ipv6` and
+  `connection.other` for a socket, `system_call.<name>` for any other call and `system_call.unknown`
+  for one with no name, or whose caller ended before it was read. An attempt may be counted twice,
+  when only `conductor`'s answer was lost; what was not sent yet when `sandbox` itself is killed is
+  lost.
 
 If the warden ends, the process inside ends too. At start, before asking for work, `sandbox` raises
 every wall around a process that only ends; if one cannot be raised it says which and exits with an

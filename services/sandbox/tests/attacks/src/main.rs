@@ -52,12 +52,15 @@ mod attack {
         if project == FLOOD {
             return connections::flood();
         }
+        if project == calls::UNANSWERED {
+            calls::end_unanswered();
+        }
         let found = json!({
             "project": project,
             "files": files::tried(&project)?,
             "processes": processes::tried()?,
             "connections": connections::tried()?,
-            "calls": calls::tried(),
+            "calls": calls::tried()?,
         });
         // In one write, so no other process's line comes between.
         io::stderr().write_all(format!("attacks: {found}\n").as_bytes())?;
