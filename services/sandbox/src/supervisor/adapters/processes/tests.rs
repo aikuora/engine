@@ -75,7 +75,8 @@ fn processes(program: PathBuf, folder: &Path) -> Processes {
 }
 
 /// A shell script running `script`, standing in for `sandbox warden <plan>`: `$1` is
-/// `warden` and `$2` the plan.
+/// `warden` and `$2` the plan. One that ends reads its input first, as a warden does, or the keys
+/// could find no one to take them.
 fn stand_in(name: &str, script: &str) -> PathBuf {
     let path = std::env::temp_dir().join(format!("aikuora-supervisor-test-{name}.sh"));
     std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
@@ -144,7 +145,7 @@ fn plan(home: &Path) -> Plan {
 async fn a_warden_is_told_its_project_s_program_its_user_and_the_folders_only_that_user_has() {
     let folder = folder("user");
     let mut processes = processes(
-        stand_in("user", "echo \"$*\" > \"$HOME/arguments\""),
+        stand_in("user", "cat > /dev/null; echo \"$*\" > \"$HOME/arguments\""),
         &folder,
     );
     let kept = folder.join("compiled").join(FIRST);
