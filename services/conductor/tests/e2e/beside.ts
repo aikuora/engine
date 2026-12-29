@@ -18,6 +18,8 @@ export const GREEDY_MODEL = "claude-haiku-5-5";
 /** How many of its scripts a project's process runs at once, and how many are asked for, over it. */
 const RUN_AT_ONCE = 8;
 const AT_ONCE = 12;
+/** How long three rounds may take: each ends once its last scripts reach their 60 seconds. */
+export const ROUNDS_MS = 15 * 60_000;
 /** Each goes past a limit of its own. */
 const GREEDY = [
   "while True:\n    pass",

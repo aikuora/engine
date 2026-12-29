@@ -34,7 +34,8 @@ export function literal(text: string): string {
 /** The steps and measurements of a flow over the run `current` answers once the stack started. */
 export function flow<R>(current: () => R | undefined): {
   step(name: string, act: (run: R) => Promise<void>): void;
-  measure(name: string, act: (run: R) => Promise<void>): void;
+  /** `withinMs` is how long it may take, when longer than any other test. */
+  measure(name: string, act: (run: R) => Promise<void>, withinMs?: number): void;
 } {
   let failed: string | undefined;
   const started = (): R => {
@@ -55,8 +56,8 @@ export function flow<R>(current: () => R | undefined): {
         }
       });
     },
-    measure(name, act) {
-      it.runIf(process.env.AIKUORA_E2E_MEASURE === "1")(name, async () => act(started()));
+    measure(name, act, withinMs) {
+      it.runIf(process.env.AIKUORA_E2E_MEASURE === "1")(name, async () => act(started()), withinMs);
     },
   };
 }

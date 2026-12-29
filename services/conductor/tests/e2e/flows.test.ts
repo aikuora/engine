@@ -33,7 +33,7 @@ import type { Agents } from "./agents.ts";
 import { TestApp } from "./app.ts";
 import type { DexClient, DexUser } from "./app.ts";
 import { attacked, flooded, nothingRefused } from "./attacks.ts";
-import { GREEDY_MODEL, beside, greedy, sessionsOf } from "./beside.ts";
+import { GREEDY_MODEL, ROUNDS_MS, beside, greedy, sessionsOf } from "./beside.ts";
 import type { Fixture } from "./bundle.ts";
 import { Platform, notesIn, notesWith, text } from "./calls.ts";
 import { Follower, paged } from "./feed.ts";
@@ -1033,6 +1033,7 @@ describe("flows", () => {
       }
       await written("beside.json", rounds);
     },
+    ROUNDS_MS,
   );
 
   measure(
