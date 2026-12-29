@@ -173,6 +173,20 @@ pub fn storable(output: &str) -> Cow<'_, str> {
     }
 }
 
+/// A value as it is stored: each NUL character in a text or a key, which PostgreSQL cannot keep,
+/// becomes U+FFFD.
+pub fn storable_value(value: Value) -> Value {
+    match value {
+        Value::String(text) => Value::String(storable(&text).into_owned()),
+        Value::Array(items) => items.into_iter().map(storable_value).collect(),
+        Value::Object(fields) => fields
+            .into_iter()
+            .map(|(key, item)| (storable(&key).into_owned(), storable_value(item)))
+            .collect(),
+        other => other,
+    }
+}
+
 /// A run handed out to `sandbox`: its tool, the input it runs with, and its version, the project's
 /// newest active one when its tool call was asked for; none for a project with no version.
 #[derive(Debug, Clone, PartialEq)]

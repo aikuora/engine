@@ -170,3 +170,18 @@ async fn a_component_is_kept_while_another_script_needs_it_in_postgres() {
     let left = agents.texts("SELECT sha256 FROM script_component").await;
     assert!(left.is_empty(), "{left:?}");
 }
+
+#[tokio::test]
+async fn a_script_that_ends_while_its_write_waits_cancels_the_approval_in_postgres() {
+    let taking = Taking::begun().await;
+    taking.asks((1, "add_note", NOTE)).await;
+    let write = taking.agents.next("add_note").await;
+    taking.write_waits(&write).await;
+    let approval = taking.approval().await;
+    assert_eq!(taking.ends(("failed", r#"{"error":"lost"}"#)).await, 204);
+    let platformed = &taking.agents.platformed;
+    assert_eq!(platformed.run_state(&write).await.0, "failed");
+    assert_ne!(platformed.approve_run(&approval).await.status, 200);
+    let states = taking.agents.texts("SELECT state FROM approval").await;
+    assert_eq!(states, ["cancelled"]);
+}

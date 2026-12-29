@@ -20,8 +20,8 @@ pub const MODEL_ID_PATTERN: &str = "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$";
 /// The most model providers and the most agents a project declares.
 pub const PROVIDERS_MAX: usize = 16;
 pub const AGENTS_MAX: usize = 16;
-/// The most tools an agent offers.
-pub const AGENT_TOOLS_MAX: usize = 64;
+/// The most tools an agent offers: a model call has room for them and the one that runs a script.
+pub const AGENT_TOOLS_MAX: usize = protocol::MODEL_CALL_TOOLS_MAX - 1;
 /// The most output tokens a model may be given per call, and what it is given when it names none.
 pub const OUTPUT_MAX: u32 = 65_536;
 pub const OUTPUT_DEFAULT: u32 = 8_192;

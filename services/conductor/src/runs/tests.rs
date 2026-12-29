@@ -133,13 +133,26 @@ async fn a_run_a_session_started_tells_it_when_it_ends_in_the_same_transaction_i
         refuses: true,
         ..Told::default()
     };
-    let refused = finish_run((&runs, &refusing), &record, &project, &running, succeeded()).await;
+    let refused = finish_run(
+        (&runs, &refusing, &record),
+        &record,
+        &project,
+        &running,
+        succeeded(),
+    )
+    .await;
     assert!(matches!(refused, Err(FinishError::Store(_))), "{refused:?}");
     assert_eq!(state(&database, &running).await, "running");
     let told = Told::default();
-    finish_run((&runs, &told), &record, &project, &running, succeeded())
-        .await
-        .unwrap();
+    finish_run(
+        (&runs, &told, &record),
+        &record,
+        &project,
+        &running,
+        succeeded(),
+    )
+    .await
+    .unwrap();
     assert_eq!(state(&database, &running).await, "succeeded");
     let queued = of_session(&database, "queued", "t1/a1/c2").await;
     let alone = run(&database, PROJECT, "waiting").await;

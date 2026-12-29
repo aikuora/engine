@@ -21,6 +21,6 @@ pub use application::{
 };
 pub use domain::{
     CallFacts, ENGINE_CHANGED, NewScript, RUN_SCRIPT, Refusal, RunCall, RunState, ScriptCall, Sent,
-    Step, StepState, canonical, holds_nul, judge,
+    Step, StepState, canonical, holds_nul, judge, storable_value,
 };
 pub use ports::{Pending, Sessions};

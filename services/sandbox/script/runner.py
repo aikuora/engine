@@ -56,6 +56,9 @@ from wit.imports.aikuora.script_v0_1 import host
 
 # The file name of a script in its own errors.
 SCRIPT = "<script>"
+# The most characters of one text the host is given: over every limit it checks, so what is cut is
+# refused all the same, and under what it takes from a component in one call.
+LONGEST = 128 * 1024
 
 
 def keep_time_zones():
@@ -121,7 +124,7 @@ class Printed(io.TextIOBase):
         return True
 
     def write(self, text):
-        host.print(text)
+        host.print(text[:LONGEST])
         return len(text)
 
 
@@ -140,6 +143,19 @@ def as_json(value):
     return json.dumps(value, default=plain, allow_nan=False)
 
 
+def told(digits):
+    """An integer as JSON carries it exactly to any reader: one that needs over 64 bits, as text."""
+    number = int(digits)
+    return number if -(2**63) <= number < 2**64 else digits
+
+
+def as_result(value):
+    text = as_json(value)
+    if re.search(r"\d{19}", text):
+        text = json.dumps(json.loads(text, parse_int=told))
+    return text[:LONGEST]
+
+
 def function_of(tool):
     """The function a script calls `tool` with, its arguments by name or in the input's order."""
 
@@ -150,7 +166,7 @@ def function_of(tool):
         for name in given.keys() & kwargs.keys():
             raise TypeError(f"{tool.name}() got two values for `{name}`")
         try:
-            return json.loads(host.call(tool.name, as_json({**given, **kwargs})))
+            return json.loads(host.call(tool.name, as_json({**given, **kwargs})[:LONGEST]))
         except Err as refused:
             raise ToolError(refused.value) from None
 
@@ -173,7 +189,7 @@ def failure_of(error):
     lines = [frame.lineno for frame in traceback.extract_tb(error.__traceback__) if frame.filename == SCRIPT]
     line = lines[-1] if lines else getattr(error, "lineno", None)
     message = getattr(error, "msg", None) or str(error)
-    return wit.Failure(f"{type(error).__name__}: {message}", line)
+    return wit.Failure(f"{type(error).__name__}: {message}"[:LONGEST], line)
 
 
 @wit.guest
@@ -183,6 +199,6 @@ class Script(wit.WorldExports):
         names = {"__name__": "__main__", "ToolError": ToolError}
         names |= {tool.name: function_of(tool) for tool in tools}
         try:
-            return as_json(value_of(text, names))
+            return as_result(value_of(text, names))
         except BaseException as error:
             raise Err(failure_of(error)) from None

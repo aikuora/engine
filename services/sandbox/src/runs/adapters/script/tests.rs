@@ -150,6 +150,15 @@ async fn it_runs_the_python_a_model_writes() {
 }
 
 #[tokio::test]
+async fn an_integer_over_64_bits_is_given_as_text_with_every_digit() {
+    let runtime = runtime(SCRIPT_LIMITS).await;
+    let text = "[2 ** 64 - 1, 2 ** 64, {'far': -(10 ** 30)}, '12345678901234567890']";
+    let value = "[18446744073709551615, \"18446744073709551616\", \
+                 {\"far\": \"-1000000000000000000000000000000\"}, \"12345678901234567890\"]";
+    assert_eq!(ran(&runtime, text).await.ended, returned(value));
+}
+
+#[tokio::test]
 async fn a_tool_takes_its_input_by_name_or_in_order_and_its_failure_can_be_caught() {
     let runtime = runtime(SCRIPT_LIMITS).await;
     let run = ran(

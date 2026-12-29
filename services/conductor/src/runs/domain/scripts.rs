@@ -3,13 +3,15 @@
 //! asked, so a script that runs again from its start repeats nothing. A call that differs from the
 //! one saved at its place, or an attempt that ends with fewer calls than were saved, ends it.
 
+use std::borrow::Cow;
+
 use protocol::{SCRIPT_CALLS_MAX, ScriptTool};
 use serde_json::Value;
 
 use crate::governance::ToolName;
 use crate::ids::PersonId;
 
-use super::{Outcome, RunState, holds_nul};
+use super::{Outcome, RunState, holds_nul, storable};
 
 /// The tool a script's run names, and an agent with scripts offers its model.
 pub const RUN_SCRIPT: &str = "run_script";
@@ -17,7 +19,7 @@ pub const RUN_SCRIPT: &str = "run_script";
 pub const ENGINE_CHANGED: &str = "engine_changed";
 /// The output of a script whose attempt asked for fewer calls than an earlier one.
 pub const FEWER_CALLS: &str = "the script, run again, called fewer tools than the first time";
-/// The output of a run a script started that nothing took before the script ended.
+/// The output of a run a script started that was queued or waited when the script ended.
 pub const SCRIPT_ENDED: &str = "the script that called the tool ended before it ran";
 
 /// A script before it is stored: its text and the tools its agent offers it.
@@ -38,12 +40,12 @@ pub struct HandedScript {
     pub component_kept: bool,
 }
 
-/// A tool a script asks to call: its place among the script's calls, its name, and its input, when
-/// it is a JSON object that can be kept.
+/// A tool a script asks to call: its place among the script's calls, its name as it can be kept, and
+/// its input, when it is a JSON object that can be kept.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AskedTool<'a> {
     pub sequence: u32,
-    pub tool: &'a str,
+    pub tool: Cow<'a, str>,
     pub input: Option<Value>,
 }
 
@@ -54,7 +56,8 @@ impl<'a> AskedTool<'a> {
             .filter(|input: &Value| input.is_object() && !holds_nul(input));
         Self {
             sequence,
-            tool,
+            // No tool's name has what this changes, so one that did is still not offered.
+            tool: storable(tool),
             input,
         }
     }
@@ -171,7 +174,7 @@ impl HeldScript {
         asked: &'a AskedTool<'_>,
     ) -> Result<(ToolName, &'a Value), ToolRefusal> {
         let offered = self.tools.iter().any(|tool| tool.name == asked.tool);
-        let tool = ToolName::parse(asked.tool)
+        let tool = ToolName::parse(&asked.tool)
             .filter(|_| offered)
             .ok_or(ToolRefusal::NotOffered)?;
         let input = asked.input.as_ref().ok_or(ToolRefusal::InvalidInput)?;

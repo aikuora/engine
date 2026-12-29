@@ -6,7 +6,7 @@
 use protocol::{OUTPUT_TOO_LARGE, Returned, ToolError, ToolFailed, ToolResult};
 use serde_json::{Value, json};
 
-use crate::runs::{ENGINE_CHANGED, holds_nul};
+use crate::runs::{ENGINE_CHANGED, holds_nul, storable_value};
 
 use super::events::{Event, Failure};
 
@@ -28,6 +28,11 @@ fn failed(code: &str, parameters: Value) -> Ran {
         code: code.to_owned(),
         parameters,
     })
+}
+
+/// `output` when it is JSON, as an event can keep it.
+fn read(output: &str) -> Option<Value> {
+    serde_json::from_str(output).ok().map(storable_value)
 }
 
 impl Ran {
@@ -65,8 +70,7 @@ impl Ran {
         if output.len() > RESULT_MAX_BYTES || (!succeeded && output == OUTPUT_TOO_LARGE) {
             return failed("output_too_large", json!({"limit": RESULT_MAX_BYTES}));
         }
-        let value =
-            serde_json::from_str(output).unwrap_or_else(|_| Value::String(output.to_owned()));
+        let value = read(output).unwrap_or_else(|| Value::String(output.to_owned()));
         if succeeded {
             Self::Returned(value)
         } else {
@@ -81,7 +85,7 @@ impl Ran {
         if output == ENGINE_CHANGED {
             return failed(ENGINE_CHANGED, json!({}));
         }
-        let value = serde_json::from_str(output).unwrap_or_else(|_| json!({"error": output}));
+        let value = read(output).unwrap_or_else(|| json!({"error": output}));
         if succeeded {
             Self::Returned(value)
         } else {
@@ -210,6 +214,35 @@ mod tests {
             Ran::ended(false, Some("no_grant")),
             failed("tool_failed", json!({"output": "no_grant"}))
         );
+    }
+
+    #[test]
+    fn an_output_with_an_escaped_nul_is_one_an_event_can_keep() {
+        let kept = json!({"value": "a\u{FFFD}", "printed": ""});
+        let output = r#"{"value":"a\u0000","printed":""}"#;
+        assert_eq!(
+            Ran::script_ended(true, Some(output)),
+            Ran::Returned(kept.clone())
+        );
+        assert_eq!(Ran::ended(true, Some(output)), Ran::Returned(kept));
+        assert_eq!(
+            Ran::ended(true, Some(r#"{"\u0000":[1]}"#)),
+            Ran::Returned(json!({"\u{FFFD}": [1]}))
+        );
+    }
+
+    #[test]
+    fn a_number_reaches_the_model_as_it_was_written() {
+        for digits in [
+            "18446744073709551615",
+            "-9223372036854775808",
+            "0.30000000000000004",
+        ] {
+            let Ran::Returned(value) = Ran::script_ended(true, Some(digits)) else {
+                panic!("{digits} was read as an error");
+            };
+            assert_eq!(value.to_string(), digits);
+        }
     }
 
     #[test]

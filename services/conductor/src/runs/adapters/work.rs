@@ -206,7 +206,7 @@ async fn result_handler(
         run_micros: body.run_micros,
         refused: &body.refused,
     };
-    let stores = (&platform.runs, platform.sessions.as_ref());
+    let stores = (&platform.runs, platform.sessions.as_ref(), &platform);
     match finish_run(stores, &platform, &project, &run, finish).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(

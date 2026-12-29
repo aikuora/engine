@@ -25,6 +25,12 @@ use system::System;
 
 /// What the file of a component's SHA-256 adds to the component's own name.
 const SHA256_SUFFIX: &str = ".sha256";
+/// The most bytes a script hands this process in one call, over the largest text the component
+/// gives, so code that calls the host by itself takes no more of the memory outside its limit.
+const TAKEN_MAX_BYTES: usize = 1024 * 1024;
+/// How often a component is sent or read before the script ends for it, and the wait between.
+const TRIES: u32 = 3;
+const TRY_AGAIN: Duration = Duration::from_secs(1);
 
 /// The component of `sandbox`'s image that runs scripts: its file and its SHA-256.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,7 +114,7 @@ impl<S: ScriptComponents> PythonRuntime<S> {
         if let Some(found) = kept.find(&engine, sha256) {
             return Ok(Some(found));
         }
-        let Some(bytes) = self.source.kept(run_id).await? else {
+        let Some(bytes) = tried(|| self.source.kept(run_id)).await? else {
             return Ok(None);
         };
         if crate::digest::sha256(&bytes) != sha256 {
@@ -160,7 +166,7 @@ impl<S: ScriptComponents> PythonRuntime<S> {
         let bytes = tokio::fs::read(&self.component.path)
             .await
             .map_err(|_| not_loaded())?;
-        self.source.keep(&work.run_id, bytes).await
+        tried(|| self.source.keep(&work.run_id, bytes.clone())).await
     }
 
     /// A fresh store for one attempt at `work`, within this runtime's limits from now.
@@ -186,6 +192,7 @@ impl<S: ScriptComponents> PythonRuntime<S> {
         };
         let mut store = Store::new(&self.engine, host);
         store.limiter(|host| &mut host.memory);
+        store.set_hostcall_fuel(TAKEN_MAX_BYTES);
         let (clock, limit) = (
             clock.clone(),
             Duration::from_millis(self.limits.time_millis),
@@ -193,6 +200,20 @@ impl<S: ScriptComponents> PythonRuntime<S> {
         super::engine::cut(&mut store, move || clock.spent() < limit);
         store
     }
+}
+
+/// What `act` gives, tried again when `conductor` could not be asked for a moment.
+async fn tried<T, F>(act: impl Fn() -> F) -> Result<T, PortError>
+where
+    F: Future<Output = Result<T, PortError>>,
+{
+    for _ in 1..TRIES {
+        if let Ok(done) = act().await {
+            return Ok(done);
+        }
+        tokio::time::sleep(TRY_AGAIN).await;
+    }
+    act().await
 }
 
 /// `component` from its kept file, or from its own, once its bytes have its SHA-256.

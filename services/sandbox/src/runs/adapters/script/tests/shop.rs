@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Map, Value, json};
 
 use super::super::super::super::domain::{AskedTool, ScriptTool, ToolDecision};
-use super::super::super::super::ports::ScriptCalls;
+use super::super::super::super::ports::{NotAsked, ScriptCalls};
 
 const SHOP: &str = include_str!("../../../../../script/tests/shop.json");
 const PAGE_ROWS: usize = 100;
@@ -114,7 +114,7 @@ impl ScriptCalls for Shop {
         &self,
         _: &str,
         asked: &AskedTool,
-    ) -> impl Future<Output = Result<ToolDecision, String>> + Send {
+    ) -> impl Future<Output = Result<ToolDecision, NotAsked>> + Send {
         self.asked.lock().unwrap().push(asked.clone());
         let changes = asked.tool.starts_with("refund") || asked.tool.starts_with("tag");
         ready(Ok(match self.answer(asked) {

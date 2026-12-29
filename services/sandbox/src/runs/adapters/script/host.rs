@@ -11,7 +11,7 @@ use protocol::SCRIPT_INPUT_MAX_BYTES;
 use tokio::time::Instant;
 
 use super::super::super::domain::{AskedTool, REFUSED_MAX, ScriptLimits, ScriptStop, ToolDecision};
-use super::super::super::ports::{ScriptCalls, Signals};
+use super::super::super::ports::{NotAsked, ScriptCalls, Signals};
 use super::super::limits::Bounded;
 use super::system::{System, Systems};
 
@@ -29,6 +29,9 @@ const ASK_AGAIN: Duration = Duration::from_secs(1);
 /// The longest a script waits for one tool whose run goes on: many times what a run may take, so
 /// only one that was lost reaches it.
 const TOOL_WAIT_MAX: Duration = Duration::from_secs(300);
+/// The most of a tool's name that is asked for: over any tool's, so a longer one, cut here, is still
+/// no tool's and is refused and recorded as such.
+const TOOL_NAME_MAX_CHARS: usize = 256;
 
 /// The time a script spent waiting for tools, read by the clock that cuts it.
 pub type Waited = Arc<AtomicU64>;
@@ -65,7 +68,8 @@ impl<C: ScriptCalls> ScriptHost<C> {
             match self.calls.ask(&self.run_id, asked).await {
                 Ok(ToolDecision::Going) => self.signals.queue(),
                 // `conductor` could not be asked: asking again is safe, since it runs each once.
-                Err(_) => {}
+                Err(NotAsked::Unreached) => {}
+                Err(NotAsked::Refused) => return ToolDecision::Going,
                 Ok(decided) => return decided,
             }
             let _ended = tokio::time::timeout(ASK_AGAIN, ended).await;
@@ -83,6 +87,7 @@ impl<C: ScriptCalls> Host for ScriptHost<C> {
         if self.made >= self.limits.calls {
             return Err(self.stop(ScriptStop::Calls));
         }
+        let tool: String = tool.chars().take(TOOL_NAME_MAX_CHARS).collect();
         // Refused here, since `conductor` reads no body this large; it takes no number of a call.
         if input.len() > SCRIPT_INPUT_MAX_BYTES {
             return Ok(Err(format!("{tool}: its input is over 64 KiB")));

@@ -114,7 +114,7 @@ impl ScriptStore for PgRuns {
         )
         .bind(run.as_str())
         .bind(place(asked.sequence))
-        .bind(asked.tool)
+        .bind(asked.tool.as_ref())
         .bind(asked.input.as_ref().map(ToString::to_string))
         .fetch_optional(work.connection())
         .await?;
@@ -149,7 +149,7 @@ impl ScriptStore for PgRuns {
         run: &RunId,
         (asked, refusal): (&AskedTool<'_>, ToolRefusal),
     ) -> Result<(), StoreError> {
-        let tool = (refusal != ToolRefusal::NotOffered).then_some(asked.tool);
+        let tool = (refusal != ToolRefusal::NotOffered).then_some(asked.tool.as_ref());
         sqlx::query(
             "UPDATE script SET refused = refused || jsonb_build_object($2::text,
                  jsonb_build_object('sha256', encode(sha256(convert_to($3, 'UTF8')), 'hex'),
@@ -237,7 +237,7 @@ impl ScriptStore for PgRuns {
 
     /// A run another work holds is being handed out or failed already, and is passed over rather
     /// than waited for: its work may be waiting for the script's row.
-    async fn fail_queued(
+    async fn fail_unended(
         &self,
         work: &mut Work,
         run: &RunId,
@@ -247,7 +247,7 @@ impl ScriptStore for PgRuns {
             "UPDATE run SET state = 'failed', ended_at = now(), output = $2
              WHERE (project_id, id) IN (
                  SELECT project_id, id FROM run
-                 WHERE parent_run_id = $1::uuid AND state = 'queued' FOR UPDATE SKIP LOCKED)
+                 WHERE parent_run_id = $1::uuid AND state IN ('queued', 'waiting') FOR UPDATE SKIP LOCKED)
              RETURNING id::text",
         )
         .bind(run.as_str())

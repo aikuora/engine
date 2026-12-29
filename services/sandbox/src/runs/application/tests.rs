@@ -181,7 +181,7 @@ impl ScriptCalls for FakeWork {
         &self,
         run_id: &str,
         _: &AskedTool,
-    ) -> impl Future<Output = Result<ToolDecision, String>> + Send {
+    ) -> impl Future<Output = Result<ToolDecision, super::super::ports::NotAsked>> + Send {
         let child = format!("{run_id}-1");
         let reported = self.reported();
         let ended = reported.iter().find(|(run, _)| *run == child);

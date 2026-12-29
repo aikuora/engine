@@ -9,7 +9,7 @@ use crate::ids::{PersonId, ProjectId, RunId, StepId};
 use super::super::domain::{
     ENGINE_CHANGED, Ended, FEWER_CALLS, Outcome, RunState, StepState, script_after_wait,
 };
-use super::super::ports::{Finish, RunRecorder, RunStore, ScriptStore, Sessions};
+use super::super::ports::{Finish, Governor, RunRecorder, RunStore, ScriptStore, Sessions};
 use super::scripts::close;
 use super::tell;
 
@@ -30,10 +30,11 @@ pub enum FinishError {
 /// again when that approval came first, or ends it when the step was rejected or its approval
 /// expired first. A script that waits does so for the run of a tool it called. Any other end ends the
 /// run, a script's as diverged when it asked for fewer calls than an earlier attempt. The session or
-/// the script that started an ended run is told in the same transaction. Only a running run's
+/// the script that started an ended run is told in the same transaction, and the approval of a run an
+/// ended script leaves waiting is cancelled. Only a running run's
 /// attempt ends, so a report of an attempt that already ended is refused and records nothing.
 pub async fn finish_run(
-    (store, sessions): (&impl ScriptStore, &dyn Sessions),
+    (store, sessions, governor): (&impl ScriptStore, &dyn Sessions, &impl Governor),
     recorder: &impl RunRecorder,
     project: &ProjectId,
     run: &RunId,
@@ -43,8 +44,15 @@ pub async fn finish_run(
         return wait((store, sessions, recorder), project, run, finish).await;
     }
     let mut work = store.begin(project).await?;
-    let (ended, mut others) = end_attempt(store, &mut work, (project, run), finish).await?;
+    let (ended, script) = end_attempt(store, &mut work, (project, run), finish).await?;
     let stopped = tell((store, sessions), &mut work, project, &ended).await?;
+    // After its session is told: every transaction holds a session before a component.
+    let mut others = Vec::new();
+    if script {
+        others = close(store, &mut work, project, run).await?;
+        let left: Vec<RunId> = others.iter().map(|(run, _)| run.clone()).collect();
+        governor.cancel_approvals(&mut work, &left).await?;
+    }
     others.extend(stopped.map(|script| (script, ended.state)));
     let attempt = Attempt {
         person: ended.person,
@@ -55,26 +63,21 @@ pub async fn finish_run(
     Ok(work.commit().await?)
 }
 
-/// Ends, as part of `work`, the running `run` as `finish` says: how it ended, and each run a script
-/// leaves that ended with it.
+/// Ends, as part of `work`, the running `run` as `finish` says: how it ended, and whether it is a
+/// script.
 async fn end_attempt(
     store: &impl ScriptStore,
     work: &mut Work,
     (project, run): (&ProjectId, &RunId),
     finish: Finish<'_>,
-) -> Result<(Ended, Vec<(RunId, RunState)>), FinishError> {
+) -> Result<(Ended, bool), FinishError> {
     let script = store.hold_attempt(work, run).await?;
     let finish = match &script {
         Some(attempt) => script_finish(attempt.diverged(finish.outcome), finish),
         None => finish,
     };
     let ended = store.finish(work, (project, run), finish).await?;
-    let ended = ended.ok_or(FinishError::NotRunning)?;
-    let others = match script {
-        Some(_) => close(store, work, project, run).await?,
-        None => Vec::new(),
-    };
-    Ok((ended, others))
+    Ok((ended.ok_or(FinishError::NotRunning)?, script.is_some()))
 }
 
 /// An attempt that ended, to record.

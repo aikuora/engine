@@ -12,7 +12,7 @@ use super::super::domain::{
     Tools, Work,
 };
 use super::super::ports::{
-    CallRoute, ComponentSource, PortError, ScriptCalls, ScriptComponents, WorkSource,
+    CallRoute, ComponentSource, NotAsked, PortError, ScriptCalls, ScriptComponents, WorkSource,
 };
 
 const HANDED_OUT: u16 = 200;
@@ -257,7 +257,7 @@ impl ConductorScriptCalls {
 }
 
 impl ScriptCalls for ConductorScriptCalls {
-    async fn ask(&self, run_id: &str, asked: &AskedTool) -> Result<ToolDecision, String> {
+    async fn ask(&self, run_id: &str, asked: &AskedTool) -> Result<ToolDecision, NotAsked> {
         let path = format!(
             "/internal/v1/projects/{}/runs/{run_id}/script-calls",
             self.0.project_id
@@ -267,15 +267,29 @@ impl ScriptCalls for ConductorScriptCalls {
             tool: asked.tool.clone(),
             input: asked.input.clone(),
         };
-        let decided: protocol::ToolDecision = self.0.decided(&path, &body).await?;
+        let answer = self.0.client.post_json(&path, &body).await;
+        let answer = answer.map_err(|_| NotAsked::Unreached)?;
+        if answer.status != DECIDED {
+            return Err(not_asked(answer.status));
+        }
+        let decided: protocol::ToolDecision = answer.json().map_err(|_| NotAsked::Refused)?;
         match (decided.decision.as_str(), decided.output) {
             ("going", None) => Ok(ToolDecision::Going),
             ("wait", None) => Ok(ToolDecision::Wait),
             ("diverged", None) => Ok(ToolDecision::Diverged),
             ("returned", Some(output)) => Ok(ToolDecision::Returned(output)),
             ("failed", Some(reason)) => Ok(ToolDecision::Failed(reason)),
-            _ => Err(UNREADABLE.to_owned()),
+            _ => Err(NotAsked::Refused),
         }
+    }
+}
+
+/// What an answer of `status`, which decides nothing, says: a request that is wrong stays so.
+fn not_asked(status: u16) -> NotAsked {
+    if (400..500).contains(&status) {
+        NotAsked::Refused
+    } else {
+        NotAsked::Unreached
     }
 }
 
@@ -290,6 +304,18 @@ mod tests {
         let mut finished = Finished::failed("stopped", 0);
         finished.refused = vec!["wasi:sockets/tcp".to_owned()];
         assert_eq!(result_to_wire(finished).refused, ["wasi:sockets/tcp"]);
+    }
+
+    #[test]
+    fn only_a_request_that_is_wrong_is_not_asked_again() {
+        for (status, told) in [
+            (400, NotAsked::Refused),
+            (409, NotAsked::Refused),
+            (500, NotAsked::Unreached),
+            (503, NotAsked::Unreached),
+        ] {
+            assert_eq!(not_asked(status), told, "{status}");
+        }
     }
 
     fn script_work(seed: &str) -> protocol::Work {

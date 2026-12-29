@@ -78,8 +78,9 @@ pub trait ScriptStore: RunStore {
         run: &RunId,
     ) -> impl Future<Output = Result<Option<Option<RunState>>, StoreError>> + Send;
 
-    /// Fails each run the script `run` started that is still queued, with `reason` as its output.
-    fn fail_queued(
+    /// Fails each run the script `run` started that is still queued or waits, with `reason` as its
+    /// output.
+    fn fail_unended(
         &self,
         work: &mut Work,
         run: &RunId,

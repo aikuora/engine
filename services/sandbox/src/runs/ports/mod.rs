@@ -45,15 +45,24 @@ pub trait CallRoute: Clone + Send + Sync + 'static {
     ) -> impl Future<Output = Result<Decision, String>> + Send;
 }
 
+/// Why `conductor` did not answer a tool a script asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotAsked {
+    /// It was not reached, or could not answer now: asking again may do.
+    Unreached,
+    /// It will not take the call, however often it is asked.
+    Refused,
+}
+
 /// `conductor`'s route for the tools a script calls, each run there as a run of its own.
 pub trait ScriptCalls: Clone + Send + Sync + 'static {
     /// What `conductor` answers the tool `asked` of the script `run_id`, however often it is asked;
-    /// fails with why it could not be asked.
+    /// fails with why it did not.
     fn ask(
         &self,
         run_id: &str,
         asked: &AskedTool,
-    ) -> impl Future<Output = Result<ToolDecision, String>> + Send;
+    ) -> impl Future<Output = Result<ToolDecision, NotAsked>> + Send;
 }
 
 /// What the runs of one process tell each other: that one ended, for the scripts that wait for a

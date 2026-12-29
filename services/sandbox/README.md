@@ -258,6 +258,9 @@ An attempt ends at any of these limits, even if the script catches every error:
 | Memory | 256 MiB |
 | What it returns and prints together, as JSON | 32 KiB |
 | Tools it calls | 200 |
+| What it hands `sandbox` in one call | 1 MiB; a tool's name is cut at 256 characters |
+
+An integer that needs over 64 bits is returned as text, with every digit.
 
 When a tool's run waits for an approval, the attempt ends `waiting`, once `conductor` keeps the
 component it began with, and nothing of it stays in memory. The script runs again from its first line once the approval comes: with the same clock and
@@ -266,7 +269,7 @@ random numbers it asks for the same tools, whose saved results `conductor` answe
 A project's process holds up to 8 scripts at once, apart from its tools' two bounds, so scripts that
 wait for a tool never take the place the tool needs. Together they may hold 2 GiB beside the tools'
 budget. A script whose tool's run goes on asks again as soon as a run of its process ends, or after a
-second; one whose tool has no end after 5 minutes fails.
+second; one whose tool has no end after 5 minutes, or whose call `conductor` will not take, fails.
 
 **supervisor** owns nothing persistent: each round it asks which projects have work, forgets the
 processes that exited, and starts one for each project with work whose process is not running,

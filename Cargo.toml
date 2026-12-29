@@ -56,7 +56,7 @@ rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs"
 # the names and tags of sandbox's kept compiled components.
 sha2 = "0.11.3"
 serde = { version = "1.0.230", features = ["derive"] }
-serde_json = "1.0.157"
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 config = { path = "crates/config" }
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "migrate", "tls-rustls-aws-lc-rs-native-roots"] }
 testcontainers = "0.28.0"

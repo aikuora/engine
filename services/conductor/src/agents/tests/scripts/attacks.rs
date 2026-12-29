@@ -63,6 +63,8 @@ async fn a_script_calls_only_the_tools_of_its_agent_and_each_refusal_is_recorded
     }
     let unknown = taking.asks((4, &long, "{}")).await;
     assert!(unknown["output"].as_str().unwrap().len() < 100);
+    let nul = taking.asks((5, "list_notes\0", "{}")).await;
+    assert_eq!(nul["decision"], "failed");
     assert_eq!(taking.agents.platformed.rows("run").await, 1);
     let (person, run, sha256) = (
         taking.person().await,
@@ -76,7 +78,14 @@ async fn a_script_calls_only_the_tools_of_its_agent_and_each_refusal_is_recorded
     };
     assert_eq!(
         taking.entries("tool_call.refused").await,
-        ["not_offered", "not_offered", "invalid_input", "not_offered"].map(entry)
+        [
+            "not_offered",
+            "not_offered",
+            "invalid_input",
+            "not_offered",
+            "not_offered"
+        ]
+        .map(entry)
     );
 }
 

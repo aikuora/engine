@@ -244,14 +244,14 @@ pub async fn session_script_calls(
 }
 
 /// Lets go, as part of `work`, of what the script `run`, which just ended, leaves: the component no
-/// other needs, and each run it started that nothing took, which fails; those.
+/// other needs, and each run it started that is queued or waits, which fails; those.
 pub(super) async fn close(
     store: &impl ScriptStore,
     work: &mut Work,
     project: &ProjectId,
     run: &RunId,
 ) -> Result<Vec<(RunId, RunState)>, StoreError> {
-    let failed = store.fail_queued(work, run, SCRIPT_ENDED).await?;
+    let failed = store.fail_unended(work, run, SCRIPT_ENDED).await?;
     store.drop_component(work, project, run).await?;
     Ok(failed
         .into_iter()
