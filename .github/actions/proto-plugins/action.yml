@@ -1,0 +1,13 @@
+# The registry proto takes its plugins from refuses whoever has no account: these are the same
+# plugins, from their releases. Remove this action once the registry answers again.
+name: proto plugins
+description: Gives proto the plugins of node and pnpm from their GitHub releases.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        RELEASES: https://github.com/moonrepo/plugins/releases/download
+      run: |
+        proto plugin add pnpm --to global "$RELEASES/node_depman_tool-v0.21.1/node_depman_tool.wasm"
+        proto plugin add node --to global "$RELEASES/node_tool-v0.18.1/node_tool.wasm"
