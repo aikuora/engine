@@ -63,13 +63,7 @@ jobs:
         with:
           shared-key: rust
           save-if: false
-      # The registry proto takes its plugins from refuses whoever has no account, and only arm64's
-      # cache holds these: the same plugins, from their releases. Remove it once the registry answers.
-      - env:
-          RELEASES: https://github.com/moonrepo/plugins/releases/download
-        run: |
-          proto plugin add pnpm --to global "$RELEASES/node_depman_tool-v0.21.1/node_depman_tool.wasm"
-          proto plugin add node --to global "$RELEASES/node_tool-v0.18.1/node_tool.wasm"
+      - uses: ./.github/actions/proto-plugins
       - run: pnpm install --frozen-lockfile
       - run: moon run repo:e2e
 

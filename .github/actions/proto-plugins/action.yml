@@ -1,0 +1,35 @@
+# The registry proto takes its plugins from refuses whoever has no account: these are the same
+# plugins, at the versions proto 0.64.2 asks for, from their GitHub releases and checked against
+# their SHA-256. `internal-schema` reads the plugin files of .proto-plugins/. Change them with proto's
+# version, and remove this action once the registry answers again.
+name: proto plugins
+description: Gives proto the plugins this repository's tools need from their GitHub releases.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        plugins="$HOME/.proto/release-plugins"
+        mkdir -p "$plugins"
+        echo "[plugins.tools]" > "$plugins/tools.toml"
+        while read -r tool name version sum; do
+          file="$plugins/$name.wasm"
+          curl --fail --silent --show-error --location --retry 3 --output "$file" \
+            "https://github.com/moonrepo/plugins/releases/download/$name-v$version/$name.wasm"
+          echo "$sum  $file" | sha256sum -c -
+          echo "$tool = \"file://$file\"" >> "$plugins/tools.toml"
+        done <<'PLUGINS'
+        internal-schema schema_tool 0.20.0 b8ad5ad1b1356e4bf601451eef73fd1c175739edd817e6bf4481aa9c8fcb8e52
+        rust rust_tool 0.14.1 64ca8ed33a919655a21ea2fee3429030dfc9377d2b85dd53a509447bd145517e
+        node node_tool 0.18.1 278fb6e78cf5d577e6e36acaec85db7331c204f1889284eb7bdb854f20a59ff6
+        pnpm node_depman_tool 0.21.1 77276dfbd124e2e8c650e027499289d70d93a35476e5ea38cfcd5f87766e584e
+        moon moon_tool 0.5.0 05469ea30d91e3fc50854108632ee0c573ff84195f5a4b2e9329261f83f2205d
+        uv python_uv_tool 0.4.0 d3a929734c4857792c6373269370edcc7b4327cb6332dcc403b3c0a541047120
+        PLUGINS
+        # Written by hand, since `proto plugin add` cannot load `internal-schema` on its own. A second
+        # table of the same name would break the file, so this stops if there is one.
+        if grep --quiet '^\[plugins' "$HOME/.proto/.prototools" 2>/dev/null; then
+          echo "$HOME/.proto/.prototools lists plugins already" >&2
+          exit 1
+        fi
+        cat "$plugins/tools.toml" >> "$HOME/.proto/.prototools"
