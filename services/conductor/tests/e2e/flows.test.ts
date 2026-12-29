@@ -11,7 +11,8 @@
 // their person, until both admins approve it. Throughout, the operator follows the feed, its stream
 // cut and resumed (`feed.ts`). An invitation project is then governed through Dex's login form.
 // Then come the walls (`walls.ts`), a client reconnecting, `conductor` and `egress` lost mid-answer
-// (`agents.ts`), the metering (`usage.ts`) and both keys revoked. Two searches close it: for every
+// (`agents.ts`), the metering (`usage.ts`), each project's process attacking its walls
+// (`attacks.ts`) and both keys revoked. Two searches close it: for every
 // secret, governance tokens, codes, verifiers and the engine's client assertions among them, in
 // every log, row, answer, prompt and event (`search.ts`); and for any note text, message, model
 // answer, prompt, issuer, subject or email in the feed's events and the operation API's answers.
@@ -30,6 +31,7 @@ import * as agents from "./agents.ts";
 import type { Agents } from "./agents.ts";
 import { TestApp } from "./app.ts";
 import type { DexClient, DexUser } from "./app.ts";
+import { attacked, nothingRefused } from "./attacks.ts";
 import type { Fixture } from "./bundle.ts";
 import { Platform, notesIn, notesWith, text } from "./calls.ts";
 import { Follower, paged } from "./feed.ts";
@@ -168,6 +170,8 @@ interface Run {
   /** When the stack started to start, and how long `run.sh up` took. */
   started: { at: Date; upMs: number };
   project?: string;
+  /** The invitation project, its deploy credential and what its last deploy sent. */
+  invited?: { project: string; credential: string };
   admins?: Admins;
   /** The deploy credential naming no one, which CI would use. */
   unnamed?: string;
@@ -896,6 +900,7 @@ describe("flows", () => {
         data: { kind: "approve_changes", state: "performed" },
       });
       expect(await waitingIn(id, admin)).toMatchObject({ changes: [] });
+      on.invited = { project: id, credential };
     },
   );
 
@@ -986,6 +991,29 @@ describe("flows", () => {
       });
       const { upMs } = on.started;
       await written("measured.json", { arrived, exchange, writes: approved, recompiled, upMs });
+    },
+  );
+
+  step(
+    "a project's process that attacks its walls finds, stops and reaches nothing, each try is recorded, and both projects work on",
+    async (on) => {
+      await nothingRefused(on.stack);
+      await on.stack.attack();
+      const { agents: run } = talking(on);
+      const { project: other, credential } = need(on.invited, "invitation project");
+      await attacked(
+        on.stack,
+        { project: project(on), other },
+        {
+          project: async () => {
+            expect((await run.api.called(`attacked in ${process.pid}`)).state).toBe("succeeded");
+          },
+          other: async () => {
+            const at = { platform: on.platform, project: other, credential };
+            expect(await deployed(at, notes)).toMatchObject({ state: "active" });
+          },
+        },
+      );
     },
   );
 

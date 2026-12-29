@@ -11,16 +11,22 @@ anyhow.workspace = true
 # A project's own key to `conductor`, sent in base64url.
 base64.workspace = true
 hmac.workspace = true
-# `conductor` and `egress`, each reached over TLS 1.3 trusting only the installation's authority.
-link = { workspace = true, features = ["tls"] }
+# `conductor` and `egress`, each reached over TLS 1.3 trusting only the installation's authority, by a
+# project's process through a Unix socket the main one carries.
+link = { workspace = true, features = ["carry", "tls"] }
 serde.workspace = true
 serde_json.workspace = true
 config.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["fs", "io-util", "process", "sync", "time"] }
+tokio = { workspace = true, features = ["fs", "io-util", "net", "process", "sync", "time"] }
 wasmtime.workspace = true
 protocol.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# The walls around each project's process.
+libseccomp.workspace = true
+nix = { workspace = true, features = ["mount", "poll", "process", "sched", "socket", "uio", "user"] }
 
 [dev-dependencies]
 # Requests signed as `conductor` signs them, under a key made for the tests.

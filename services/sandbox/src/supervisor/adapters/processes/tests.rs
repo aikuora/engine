@@ -1,6 +1,5 @@
-//! Project processes as the stand-in of `sandbox project <id>` sees them: each in a process of its
-//! own, under a user of its own when the tests run as root and under the tests' own user when not,
-//! with its kept folder and its home its user's alone, only the settings it reads, and its keys only
+//! Project processes as a stand-in of the warden each is started through sees them: each in a process of its
+//! own, with its kept folder and its home its user's alone, only the settings it reads, and its keys only
 //! on its standard input.
 
 use std::os::unix::fs::MetadataExt as _;
@@ -15,6 +14,9 @@ const SECOND: &str = "5d0c7a52-8e1f-4b3a-9c6d-2e7f1a0b3c94";
 /// A setting a project process reads, which it is passed.
 const PASSED: (&str, &str) = ("AIKUORA_SANDBOX_POLL_MILLIS", "250");
 
+/// The program a project process runs behind its walls.
+const PROGRAM: &str = "/usr/local/bin/sandbox";
+
 fn main_key() -> Key {
     Key::read(&[3; KEY_BYTES][..]).unwrap()
 }
@@ -25,8 +27,7 @@ fn root() -> ConductorRoot {
 
 /// A folder of this test alone, made empty.
 fn folder(name: &str) -> PathBuf {
-    let folder =
-        std::env::temp_dir().join(format!("aikuora-processes-{name}-{}", std::process::id()));
+    let folder = std::env::temp_dir().join(format!("aik-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(folder.join("compiled")).unwrap();
     std::fs::create_dir_all(folder.join("homes")).unwrap();
@@ -62,13 +63,20 @@ fn processes(program: PathBuf, folder: &Path) -> Processes {
     let lodging = Lodging {
         compiled: folder.join("compiled"),
         homes: folder.join("homes"),
+        program: PathBuf::from(PROGRAM),
+        read: vec![PathBuf::from("/opt/compiler")],
+        units: Units {
+            conductor: "https://conductor:8081".to_owned(),
+            egress: "https://egress:8080".to_owned(),
+        },
         settings: vec![(PASSED.0.to_owned(), PASSED.1.to_owned())],
     };
     Processes::new(program, (main_key(), root()), lodging, test_users())
 }
 
-/// A shell script running `script`, standing in for `sandbox project <id>`: `$1` is `project`
-/// and `$2` the id.
+/// A shell script running `script`, standing in for `sandbox warden <plan>`: `$1` is
+/// `warden` and `$2` the plan. One that ends reads its input first, as a warden does, or the keys
+/// could find no one to take them.
 fn stand_in(name: &str, script: &str) -> PathBuf {
     let path = std::env::temp_dir().join(format!("aikuora-supervisor-test-{name}.sh"));
     std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
@@ -122,54 +130,87 @@ async fn a_process_that_exited_is_forgotten_with_its_home() {
     exited(&mut processes, FIRST).await;
     assert_eq!(processes.running(), BTreeSet::new());
     assert!(!home.exists());
+    assert_eq!(std::fs::read_dir(folder.join("homes")).unwrap().count(), 0);
+}
+
+/// The plan the warden of the process at home in `home` was started with, as the stand-in wrote
+/// its arguments.
+fn plan(home: &Path) -> Plan {
+    let arguments = String::from_utf8(received(home, "arguments")).unwrap();
+    let plan = arguments.trim_end().strip_prefix("warden ").unwrap();
+    serde_json::from_str(plan).unwrap()
 }
 
 #[tokio::test]
-async fn a_process_runs_as_its_own_user_with_its_kept_folder_and_home_its_own() {
+async fn a_warden_is_told_its_project_s_program_its_user_and_the_folders_only_that_user_has() {
     let folder = folder("user");
-    let script = "id -u > \"$HOME/uid\"; id -g > \"$HOME/gid\"; id -G > \"$HOME/groups\"; pwd > \"$HOME/at\"";
-    let mut processes = processes(stand_in("user", script), &folder);
+    let mut processes = processes(
+        stand_in("user", "cat > /dev/null; echo \"$*\" > \"$HOME/arguments\""),
+        &folder,
+    );
     let kept = folder.join("compiled").join(FIRST);
     std::fs::create_dir_all(&kept).unwrap();
     std::fs::set_permissions(&kept, Permissions::from_mode(0o777)).unwrap();
     std::fs::write(kept.join("left"), "a file an earlier process kept").unwrap();
-    processes.start(FIRST).await.unwrap();
-    processes.start(SECOND).await.unwrap();
+    let mut plans = Vec::new();
     for project in [FIRST, SECOND] {
+        processes.start(project).await.unwrap();
         exited(&mut processes, project).await;
-    }
-    let homes: Vec<PathBuf> = [FIRST, SECOND]
-        .iter()
-        .map(|project| processes.children[*project].home.clone())
-        .collect();
-    let user = |home: &Path| -> u32 {
-        String::from_utf8(received(home, "uid"))
-            .unwrap()
-            .trim()
-            .parse()
-            .unwrap()
-    };
-    let (first, second) = (user(&homes[0]), user(&homes[1]));
-    for (project, home, uid) in [(FIRST, &homes[0], first), (SECOND, &homes[1], second)] {
-        let text = |name| String::from_utf8(received(home, name)).unwrap();
-        if me() == 0 {
-            assert_eq!(text("gid").trim(), uid.to_string(), "its group is its own");
-            assert_eq!(text("groups").trim(), uid.to_string(), "no other group");
-        }
-        let at = std::fs::canonicalize(text("at").trim()).unwrap();
-        assert_eq!(at, std::fs::canonicalize(home).unwrap());
-        assert_eq!(owner_and_mode(home), (uid, 0o700));
-        let kept = folder.join("compiled").join(project);
-        assert_eq!(owner_and_mode(&kept), (uid, 0o700));
+        let home = processes.children[project].home.clone();
+        let plan = plan(&home);
+        assert_eq!(plan.program, Path::new(PROGRAM));
+        assert_eq!(plan.arguments, ["project", project]);
+        let sockets = folder.join("homes").join(format!("{}-out", plan.user.0));
+        assert_eq!(plan.read, [Path::new("/opt/compiler"), &sockets]);
+        assert_eq!(plan.kept, folder.join("compiled").join(project));
+        assert_eq!(plan.home, home);
+        assert_eq!(owner_and_mode(&plan.home), (plan.user.0, 0o700));
+        assert_eq!(owner_and_mode(&plan.kept), (plan.user.0, 0o700));
+        plans.push(plan);
     }
     assert_eq!(
-        owner_and_mode(&folder.join("compiled").join(FIRST).join("left")).0,
+        owner_and_mode(&kept.join("left")).0,
         me(),
         "nothing in the folder is given away"
     );
     if me() == 0 {
-        assert!(first >= 100_000 && second >= 100_000);
-        assert_ne!(first, second, "two processes share a user");
+        let given = plans.iter().flat_map(|plan| [plan.user.0, plan.warden.0]);
+        let users: BTreeSet<u32> = given.collect();
+        assert_eq!(users.len(), 4, "two processes share a user");
+        assert!(users.iter().all(|user| *user >= 100_000));
+    }
+}
+
+#[tokio::test]
+async fn what_a_warden_says_was_refused_is_added_up_by_project_until_it_is_taken() {
+    let folder = folder("refused");
+    let script = "cat > /dev/null; echo 'connection.tcp_ipv4 2'; echo 'connection.tcp_ipv4 1'";
+    let mut processes = processes(stand_in("refused", script), &folder);
+    processes.start(FIRST).await.unwrap();
+    let mut refused = processes.refused();
+    while refused
+        .get(FIRST)
+        .is_none_or(|tally| tally.lines() != "connection.tcp_ipv4 3\n")
+    {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        for (project, tally) in std::mem::take(&mut refused) {
+            processes.keep(project, tally);
+        }
+        refused = processes.refused();
+    }
+    assert_eq!(processes.refused(), BTreeMap::new());
+}
+
+#[tokio::test]
+async fn walls_that_do_not_stand_are_told_and_leave_nothing_behind() {
+    for (script, stand) in [("exit 0", true), ("exit 1", false)] {
+        let folder = folder("proven");
+        let mut processes = processes(stand_in("proven", script), &folder);
+        assert_eq!(processes.proven().await.is_ok(), stand, "{script}");
+        assert_eq!(processes.running(), BTreeSet::new());
+        for left in ["homes", "compiled"] {
+            assert_eq!(std::fs::read_dir(folder.join(left)).unwrap().count(), 0);
+        }
     }
 }
 
@@ -199,12 +240,9 @@ async fn the_keys_reach_a_project_process_only_on_its_standard_input() {
     let mut input = kept.bytes().to_vec();
     input.extend_from_slice(conductor.bytes());
     assert_eq!(received(&home, "input"), input);
-    assert_eq!(
-        received(&home, "arguments"),
-        format!("project {FIRST}\n").as_bytes()
-    );
     let environment = received(&home, "environment");
-    let shown = String::from_utf8_lossy(&environment).into_owned();
+    let mut shown = String::from_utf8_lossy(&environment).into_owned();
+    shown.push_str(&String::from_utf8(received(&home, "arguments")).unwrap());
     for key in [&kept, &conductor] {
         let hex = crate::digest::hex(key.bytes());
         assert!(
@@ -222,6 +260,9 @@ async fn the_keys_reach_a_project_process_only_on_its_standard_input() {
         .filter(|name| !["PWD", "OLDPWD", "SHLVL", "_"].contains(name))
         .collect();
     names.sort_unstable();
-    assert_eq!(names, [PASSED.0, "HOME", "TMPDIR"]);
+    assert_eq!(
+        names,
+        [CONDUCTOR_SOCKET, EGRESS_SOCKET, PASSED.0, "HOME", "TMPDIR"]
+    );
     assert!(shown.contains(&format!("{}={}", PASSED.0, PASSED.1)));
 }

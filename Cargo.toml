@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "services/*", "tools/*"]
+members = ["crates/*", "services/*", "services/sandbox/tests/attacks", "tools/*"]
 # The fixtures are minimal repositories the checks' tests copy and judge, not members.
 exclude = ["tools/checks/tests/fixtures"]
 
@@ -32,6 +32,12 @@ jsonschema = { version = "0.65.0", default-features = false }
 garde = { version = "0.23.0", features = ["derive"] }
 # The tags of sandbox's kept compiled components, keyed per project, and each project's key.
 hmac = "0.13.0"
+# The filter of system calls of each project's process, in sandbox alone and only on Linux, over the
+# C library of the same name, linked dynamically from Debian's package.
+libseccomp = "0.4.0"
+# The namespaces, mounts and users of the walls around each project's process, and the program that
+# attacks them; only on Linux.
+nix = { version = "0.32.0", default-features = false }
 # conductor's sign-in of project admins for a governance client: the authorization request, PKCE,
 # the nonce and the ID token's checks. Without its default features it holds no HTTP client, since egress sends its requests.
 openidconnect = { version = "4.1.0", default-features = false }

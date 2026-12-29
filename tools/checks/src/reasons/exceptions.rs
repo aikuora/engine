@@ -8,6 +8,7 @@ pub const RULE: &str = "exception-outside-its-crate";
 /// Each guarded lint, the names that silence it (the lint and the Clippy groups it belongs to),
 /// and where it may be silenced: the folder names of crates, or the paths of files from the root.
 /// The telemetry crate filters what traces carry, egress and the named adapters open connections,
+/// as the program that attacks sandbox's walls tries to,
 /// the checks print to their user, and sandbox's adapter of kept compiled components, the
 /// file that checks their tags, deserializes them through Wasmtime's one `unsafe` call.
 const GUARDED: [(&str, &[&str], &[&str]); 5] = [
@@ -19,7 +20,7 @@ const GUARDED: [(&str, &[&str], &[&str]); 5] = [
     (
         "clippy::disallowed_methods",
         &["clippy::disallowed_methods", "clippy::style", "clippy::all"],
-        &["egress", "link", "vault-key-provider"],
+        &["attacks", "egress", "link", "vault-key-provider"],
     ),
     (
         "clippy::print_stdout",

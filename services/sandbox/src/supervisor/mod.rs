@@ -7,7 +7,7 @@ mod application;
 mod domain;
 mod ports;
 
-pub use adapters::conductor::ConductorIndex;
-pub use adapters::processes::{Lodging, Processes};
-pub use application::{Ports, supervise};
+pub use adapters::conductor::{ConductorIndex, ConductorRecord};
+pub use adapters::processes::{CONDUCTOR_SOCKET, EGRESS_SOCKET, Lodging, PROVEN, Processes, Units};
+pub use application::{Ports, report, supervise};
 pub use domain::users;

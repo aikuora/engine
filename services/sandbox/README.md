@@ -16,10 +16,11 @@ connection. It serves flow 1, the governed write, and the deploy's build.
 projects have work, with `sandbox`'s key to `conductor`, which it alone reads, from the file
 `AIKUORA_SANDBOX_CONDUCTOR_KEY_FILE`, every `AIKUORA_SANDBOX_POLL_MILLIS` (100 by default), and starts one process per
 project with work and none running: `sandbox project <id>`, the same binary, so no two projects'
-runs or builds share a process, its memory or its folder. The main process runs as root in its
-container, with every capability dropped but `SETUID`, `SETGID`, `CHOWN`, `FOWNER` and
-`DAC_OVERRIDE`, and with `no-new-privileges`, and starts each project process under a user of its
-own, through `std`'s `CommandExt::uid` and `gid`, which also drop the supplementary groups: its uid
+runs or builds share a process, its memory or its folder, each behind [walls](#the-walls) of its
+own. The main process runs as root in its
+container, with every capability dropped but `SETUID`, `SETGID`, `CHOWN`, `FOWNER`,
+`DAC_OVERRIDE`, `SYS_ADMIN` and `SYS_CHROOT`, the last two only to raise the walls, and with
+`no-new-privileges`, and each project process has a user of its own and no supplementary group: its uid
 and gid come from a counter that starts at 100000 at each start and never gives one twice, so the
 process holds no capability, and the kernel refuses it the memory, environment and tracing of every
 other process (`/proc/<pid>/mem` and `environ` included). At each start of a project process, the
@@ -30,7 +31,9 @@ folder that is a link; it makes the process a home of its own user in `AIKUORA_S
 it once the process exited. It passes a project process only the settings it reads, its home and
 its folders: `AIKUORA_SANDBOX_CONDUCTOR_URL`, `AIKUORA_SANDBOX_EGRESS_URL`, `AIKUORA_SANDBOX_CA_FILE`, `AIKUORA_SANDBOX_COMPILED`,
 `AIKUORA_SANDBOX_POLL_MILLIS`, `AIKUORA_SANDBOX_NODE`, `AIKUORA_SANDBOX_COMPILER`, `AIKUORA_SANDBOX_WIT`,
-`AIKUORA_SANDBOX_PROJECT_RUNS` and `AIKUORA_SANDBOX_PROJECT_MEMORY_MIB` when set. `sandbox`'s key to
+`AIKUORA_SANDBOX_PROJECT_RUNS` and `AIKUORA_SANDBOX_PROJECT_MEMORY_MIB` when set, and the two sockets it
+reaches `conductor` and `egress` through, `AIKUORA_SANDBOX_CONDUCTOR_SOCKET` and
+`AIKUORA_SANDBOX_EGRESS_SOCKET`. `sandbox`'s key to
 `conductor` is mounted in a folder only root reaches (`/var/lib/aikuora/keys/` in the image), and
 `AIKUORA_SANDBOX_HOMES` too is read only by the main process. At start, before any project process, it
 empties `AIKUORA_SANDBOX_COMPILED`, every project's folder and file, and `AIKUORA_SANDBOX_HOMES`, and
@@ -72,6 +75,51 @@ has no component, so its runs fail. Builds compile with Node (`AIKUORA_SANDBOX_N
 interface `AIKUORA_SANDBOX_WIT`, which the image sets. It refuses to start when any setting it needs is
 missing or invalid: a bound that is not a whole number, no run, a budget below one run's 256 MiB,
 or a compiled folder that does not exist.
+
+### The walls
+
+They hold when a tool's code escapes Wasmtime. Linux namespaces hide from a project's process every
+file, process, network, shared memory and host name but its own, and a seccomp filter refuses the
+system calls it has no use for: for now, every socket but a Unix one. The code is `src/walls/`,
+and only its `filter.rs` uses the library libseccomp, Debian's own, linked dynamically. For each
+project, three processes of this binary take part:
+
+```mermaid
+flowchart LR
+  main["main: root"]
+  warden["sandbox warden: makes the namespaces, then a user of its own"]
+  enclosed["sandbox enclosed: number 1 inside, builds the root folder, loads the filter"]
+  project["sandbox project id: the project's user"]
+  units["conductor, egress"]
+  main -- "starts, with the plan and the project's keys" --> warden
+  warden -- "starts inside; the keys, once every wall stands" --> enclosed
+  enclosed -- "the filter's listener" --> warden
+  enclosed -- "starts, with no privilege left" --> project
+  project -- "a Unix socket to each unit, TLS inside" --> main
+  main -- "the same bytes, over TCP" --> units
+  warden -- "how many of each attempt were refused" --> main
+```
+
+- **Files.** Read-only: `/usr`, the compiler, the tool interface, the authority's certificate and
+  the folder of its two sockets. Its own to write in: its kept folder and its home, at the paths they
+  have outside. Then `/dev/null`, `/dev/urandom` and a `/proc` of the processes inside alone. Nothing
+  else exists there, so opening it finds nothing.
+- **Connections.** Its network has nothing in it. The main process carries what connects at its two
+  sockets to `conductor`'s internal listener and to `egress`, at most 256 connections at once per
+  process, and reads none of it, since the project's process speaks TLS to the unit through them.
+  Any other socket is refused with `EPERM` before it exists.
+- **Record.** The warden refuses and counts each attempt, and tells the main process of the first at
+  once and of later ones together, every 5 seconds and when the process ends. The main process
+  reports them to `conductor` with `sandbox`'s own key, which no project's process holds, and keeps
+  them until they are taken: `connection.tcp_ipv4`, `connection.tcp_ipv6`, `connection.udp_ipv4`,
+  `connection.udp_ipv6` and `connection.other`. An attempt may be counted twice, when only
+  `conductor`'s answer was lost; what was not sent yet when `sandbox` itself is killed is lost.
+
+If the warden ends, the process inside ends too. At start, before asking for work, `sandbox` raises
+every wall around a process that only ends; if one cannot be raised it says which and exits with an
+error. `AIKUORA_SANDBOX_PROJECT_PROGRAM` names the program each project's process runs, this binary
+unless it is set, which only the tests do: `tests/attacks` is the program that attacks the walls from
+inside, in the image of the Dockerfile's target `attacks`, which no release publishes.
 
 ```mermaid
 flowchart LR
@@ -166,9 +214,15 @@ runs, and the next process compiles it again. After `sandbox` restarts, every pr
 **supervisor** owns nothing persistent: each round it asks which projects have work, forgets the
 processes that exited, and starts one for each project with work whose process is not running,
 writing its project's keys to it; an id that is not a UUID starts nothing, since it becomes an
-argument, each under the next user of `users`, with its folders as `Lodging` names them. The
+argument, each under the next users of `users`, one for the process and one for its warden, with its
+folders and sockets as `Lodging` names them; then it reports what the walls refused. The
 processes end with the container, which ends when the main process does. Interface: `supervise`,
-`Ports`, `users`, and the adapters `ConductorIndex`, `Processes` and `Lodging`.
+`report`, `Ports`, `users`, and the adapters `ConductorIndex`, `ConductorRecord`, `Processes`,
+`Lodging` and `Units`.
+
+**walls** owns nothing persistent: it raises [the walls](#the-walls) around one process as a `Plan`
+says, and counts what they refuse in a `Tally`. Interface: `stand`, `Plan`, `Tally` and the names of
+its two commands.
 
 **builds** owns nothing persistent either. Asking for the next build changes nothing in
 `conductor`, so a build whose process stopped before reporting is handed out again. The compiler
@@ -197,7 +251,7 @@ ComponentizeJS's own engine, which the compiled code cannot reach. Interface: `b
 Implements the host side of the [tool interface](../../contracts/external/tool.wit), bound with
 `wasmtime::component::bindgen!`, so a mismatch fails its build. Consumes the
 [work](../../contracts/internal/work.openapi.json) API, its call route and its components included,
-the list of projects with work with `sandbox`'s key and each project's routes with its own key,
+the list of projects with work and the report of refused attempts with `sandbox`'s key and each project's routes with its own key,
 and `egress`'s `POST /v1/calls` of the
 [signed request](../../contracts/internal/signed-request.openapi.json) contract.
 
@@ -251,6 +305,12 @@ not the one the run's version keeps
 two versions in one process
 (`runs_of_two_versions_run_side_by_side_each_from_the_component_its_own_build_kept`). A tag that
 fails is not recorded yet.
+
+Code that escaped Wasmtime reading or changing what is not its own, reaching the network, gaining a
+privilege or stopping another process has its tests in the end-to-end suite, where the program in
+`tests/attacks` runs in the place of two projects' processes at once
+(`services/conductor/tests/e2e/attacks.ts`): it tries files, processes, signals, privileges and every
+kind of socket, and each refused connection is read back from the project's record.
 
 ## Use cases
 

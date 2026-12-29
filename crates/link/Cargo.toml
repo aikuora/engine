@@ -10,6 +10,9 @@ publish.workspace = true
 # HTTPS, for egress, which reaches each model provider's official address, and for every unit,
 # which reaches another over TLS 1.3 trusting only the installation's authority.
 tls = ["reqwest/rustls-no-provider", "dep:rustls", "dep:rustls-platform-verifier"]
+# Connections at a Unix socket carried to a unit, for `sandbox`, whose project processes have no
+# network.
+carry = ["tokio/io-util", "tokio/net", "tokio/rt", "tokio/sync"]
 # A TLS 1.3 listener for axum, which `conductor`'s internal listener, `egress` and `vault` serve
 # their APIs with.
 serve = ["dep:axum", "dep:rustls", "dep:tokio-rustls", "tokio/net"]

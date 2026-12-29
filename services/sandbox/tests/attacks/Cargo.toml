@@ -1,0 +1,15 @@
+[package]
+name = "attacks"
+version = "0.0.0"
+description = "Tries what the walls around a project's process refuse, as its code would if it escaped; for the tests only."
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+anyhow.workspace = true
+nix = { workspace = true, features = ["signal", "socket", "user"] }
+serde_json.workspace = true
+
+[lints]
+workspace = true

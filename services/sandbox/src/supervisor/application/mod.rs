@@ -1,17 +1,23 @@
-//! Supervising: asking which projects have work and starting a process for each that has none.
+//! Supervising: asking which projects have work and starting a process for each that has none, and
+//! reporting what the walls around those processes refused.
+
+use protocol::{RefusedAttempt, RefusedAttempts};
+
+use crate::walls::Tally;
 
 use super::domain::to_start;
-use super::ports::{PortError, WorkIndex, Workers};
+use super::ports::{AttemptRecord, PortError, WorkIndex, Workers};
 
 /// The ports supervising needs, apart so the use case takes them as one.
-pub struct Ports<I, W> {
+pub struct Ports<I, W, R> {
     pub index: I,
     pub workers: W,
+    pub record: R,
 }
 
 /// One round: starts a process for each project with work and none running; how many it started.
-pub async fn supervise<I: WorkIndex, W: Workers>(
-    ports: &mut Ports<I, W>,
+pub async fn supervise<I: WorkIndex, W: Workers, R>(
+    ports: &mut Ports<I, W, R>,
 ) -> Result<usize, PortError> {
     let with_work = ports.index.projects_with_work().await?;
     let running = ports.workers.running();
@@ -22,10 +28,34 @@ pub async fn supervise<I: WorkIndex, W: Workers>(
     Ok(chosen.len())
 }
 
+/// Reports what was refused since the last report, by project. What `conductor` did not take is kept
+/// and reported again, so an attempt may be counted twice, when only the answer was lost, and is
+/// never missed.
+pub async fn report<I, W: Workers, R: AttemptRecord>(ports: &mut Ports<I, W, R>) {
+    for (project, refused) in ports.workers.refused() {
+        let attempts = attempts(refused.clone());
+        if ports.record.record(&project, &attempts).await.is_err() {
+            ports.workers.keep(project, refused);
+        }
+    }
+}
+
+/// `refused` as the work contract takes it. It names fewer kinds than a report may, since Linux has
+/// fewer calls.
+fn attempts(refused: Tally) -> RefusedAttempts {
+    let attempts = refused
+        .into_iter()
+        .map(|(tried, count)| RefusedAttempt { tried, count });
+    RefusedAttempts {
+        attempts: attempts.collect(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeMap, BTreeSet};
     use std::future::{Future, ready};
+    use std::sync::Mutex;
 
     use super::*;
 
@@ -44,6 +74,30 @@ mod tests {
     struct FakeWorkers {
         alive: BTreeSet<String>,
         started: Vec<String>,
+        refused: BTreeMap<String, Tally>,
+    }
+
+    /// A record that takes nothing while it is down.
+    #[derive(Default)]
+    struct FakeRecord {
+        down: bool,
+        taken: Mutex<Vec<(String, RefusedAttempts)>>,
+    }
+
+    impl AttemptRecord for FakeRecord {
+        fn record(
+            &self,
+            project: &str,
+            refused: &RefusedAttempts,
+        ) -> impl Future<Output = Result<(), PortError>> + Send {
+            let taken = (project.to_owned(), refused.clone());
+            ready(if self.down {
+                Err(PortError("down".to_owned()))
+            } else {
+                self.taken.lock().unwrap().push(taken);
+                Ok(())
+            })
+        }
     }
 
     impl Workers for FakeWorkers {
@@ -56,6 +110,14 @@ mod tests {
             self.started.push(project.to_owned());
             ready(Ok(()))
         }
+
+        fn refused(&mut self) -> BTreeMap<String, Tally> {
+            std::mem::take(&mut self.refused)
+        }
+
+        fn keep(&mut self, project: String, refused: Tally) {
+            self.refused.insert(project, refused);
+        }
     }
 
     const FIRST: &str = "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01";
@@ -66,11 +128,41 @@ mod tests {
         let mut ports = Ports {
             index: FakeIndex(vec![FIRST.to_owned(), SECOND.to_owned()]),
             workers: FakeWorkers::default(),
+            record: FakeRecord::default(),
         };
         assert_eq!(supervise(&mut ports).await.unwrap(), 2);
         assert_eq!(supervise(&mut ports).await.unwrap(), 0);
         ports.workers.alive.remove(FIRST);
         assert_eq!(supervise(&mut ports).await.unwrap(), 1);
         assert_eq!(ports.workers.started, [FIRST, SECOND, FIRST]);
+    }
+
+    #[tokio::test]
+    async fn what_was_refused_is_reported_once_the_record_takes_it_and_never_again() {
+        let mut refused = Tally::default();
+        refused.add("connection.tcp_ipv4".to_owned(), 3);
+        let mut ports = Ports {
+            index: FakeIndex(Vec::new()),
+            workers: FakeWorkers::default(),
+            record: FakeRecord {
+                down: true,
+                ..FakeRecord::default()
+            },
+        };
+        ports.workers.keep(FIRST.to_owned(), refused);
+        report(&mut ports).await;
+        ports.record.down = false;
+        report(&mut ports).await;
+        report(&mut ports).await;
+        let expected = RefusedAttempts {
+            attempts: vec![RefusedAttempt {
+                tried: "connection.tcp_ipv4".to_owned(),
+                count: 3,
+            }],
+        };
+        assert_eq!(
+            *ports.record.taken.lock().unwrap(),
+            [(FIRST.to_owned(), expected)]
+        );
     }
 }

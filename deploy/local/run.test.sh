@@ -58,7 +58,9 @@ fi
 builds=$(grep -c '^ *build:' "$root/deploy/local/compose.yaml" || true)
 labeled=$(grep -c '^ *engine\.local: "true"$' "$root/deploy/local/compose.yaml" || true)
 [ "$labeled" -eq "$builds" ] || fail "deploy/local/compose.yaml builds $builds images, $labeled labeled"
-if grep -q '^ *build:' "$root/services/conductor/tests/e2e/compose.yaml"; then
+# The end-to-end tests' file only names another target of a unit's shared build, which keeps its
+# label: a build of its own would need a context.
+if grep -q '^ *\(context:\|build: \)' "$root/services/conductor/tests/e2e/compose.yaml"; then
   fail "services/conductor/tests/e2e/compose.yaml builds an image this test does not check"
 fi
 echo "run.sh prune removes only images labeled engine.local"

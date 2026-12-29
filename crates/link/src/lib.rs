@@ -3,7 +3,9 @@
 //! It refuses any address outside that base, follows no redirect, uses no proxy, and refuses any
 //! answer over its size limit. A streamed answer is read as it arrives, within its own size, total
 //! deadline and longest silence. With `tls`, a client of another unit trusts only the
-//! installation's authority; with `serve`, a unit serves its API over TLS 1.3.
+//! installation's authority, and reaches it through a Unix socket when it has no network; with
+//! `carry`, what connects at that socket is carried to that unit; with `serve`, a unit serves its API
+//! over TLS 1.3.
 
 use std::net::IpAddr;
 use std::time::Duration;
@@ -16,6 +18,8 @@ use reqwest::{Client, Method, RequestBuilder, header, redirect};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+#[cfg(feature = "carry")]
+mod carry;
 #[cfg(feature = "tls")]
 mod internal;
 #[cfg(feature = "serve")]
@@ -27,6 +31,8 @@ mod tests;
 #[cfg(all(feature = "tls", feature = "serve"))]
 mod tls_tests;
 
+#[cfg(feature = "carry")]
+pub use carry::Carrier;
 #[cfg(feature = "tls")]
 pub use internal::Authority;
 #[cfg(feature = "serve")]
