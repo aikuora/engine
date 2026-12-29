@@ -354,7 +354,7 @@ impl Platformed {
             .send_to(
                 &self.internal,
                 WORK,
-                Call::new("POST", path, &[&self.project]),
+                Call::new("POST", path, &[&self.project]).json(&json!({})),
             )
             .await;
         (answer.status == 200).then(|| answer.json())

@@ -95,7 +95,7 @@ async fn one_projects_process_takes_sends_and_reads_nothing_of_another_project_i
     for (operation, values, body) in [
         (&NEXT, vec![project], None),
         (&COMPONENT, vec![project, &active], None),
-        (&HAND_OUT_WORK, vec![project], None),
+        (&HAND_OUT_WORK, vec![project], Some(json!({}))),
         (&ASK_CALL, vec![project, running], Some(call)),
         (&FINISH_RUN, vec![project, running], Some(result)),
     ] {

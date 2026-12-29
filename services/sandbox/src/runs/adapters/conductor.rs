@@ -1,13 +1,22 @@
 //! `conductor`'s work API, for this sandbox's one project: its runs, each with its version's
 //! component, the call route each run asks before every call, and how each attempt ended.
 
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use link::Link;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 
-use super::super::domain::{Answer, Asked, Decision, Finished, Tools, Work};
-use super::super::ports::{CallRoute, ComponentSource, PortError, WorkSource};
+use super::super::domain::{
+    Answer, Asked, AskedTool, Decision, Finished, Handed, Moment, Script, ScriptTool, ToolDecision,
+    Tools, Work,
+};
+use super::super::ports::{CallRoute, ComponentSource, PortError, ScriptCalls, WorkSource};
 
 const HANDED_OUT: u16 = 200;
 const NOTHING_QUEUED: u16 = 204;
+/// Why a decision `conductor` made is not followed.
+const UNREADABLE: &str = "conductor's decision could not be read";
 const DECIDED: u16 = 200;
 const ANSWERED: u16 = 200;
 
@@ -25,6 +34,20 @@ impl ConductorWork {
             project_id: project_id.to_owned(),
         }
     }
+
+    /// What `conductor` decided about `body`, asked at `path`, or why it could not be asked.
+    async fn decided<B: Serialize + Sync, D: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> Result<D, String> {
+        let asked = self.client.post_json(path, body).await;
+        let answer = asked.map_err(|_| "conductor could not be asked".to_owned())?;
+        if answer.status != DECIDED {
+            return Err(format!("conductor answered {}", answer.status));
+        }
+        answer.json().map_err(|_| UNREADABLE.to_owned())
+    }
 }
 
 fn unavailable(error: &dyn std::fmt::Display) -> PortError {
@@ -32,18 +55,21 @@ fn unavailable(error: &dyn std::fmt::Display) -> PortError {
 }
 
 impl WorkSource for ConductorWork {
-    async fn next(&self) -> Result<Option<Work>, PortError> {
+    async fn next(&self, scripts: Option<&str>) -> Result<Option<Handed>, PortError> {
         let path = format!("/internal/v1/projects/{}/work", self.project_id);
+        let asked = protocol::WorkRequest {
+            script_component_sha256: scripts.map(ToOwned::to_owned),
+        };
         let answer = self
             .client
-            .post_json(&path, &serde_json::Value::Null)
+            .post_json(&path, &asked)
             .await
             .map_err(|error| unavailable(&error))?;
         match answer.status {
             NOTHING_QUEUED => Ok(None),
             HANDED_OUT => {
                 let work: protocol::Work = answer.json().map_err(|error| unavailable(&error))?;
-                Ok(Some(work_from_wire(work)))
+                work_from_wire(work).map(Some)
             }
             other => Err(unavailable(&format!("conductor answered {other}"))),
         }
@@ -59,6 +85,7 @@ impl WorkSource for ConductorWork {
             output: finished.output,
             startup_micros: finished.startup_micros,
             run_micros: finished.run_micros,
+            refused: finished.refused,
         };
         crate::conductor::store(&self.client, &path, &result)
             .await
@@ -66,13 +93,39 @@ impl WorkSource for ConductorWork {
     }
 }
 
-fn work_from_wire(work: protocol::Work) -> Work {
-    Work {
+fn work_from_wire(work: protocol::Work) -> Result<Handed, PortError> {
+    let Some(script) = work.script else {
+        return Ok(Handed::Tool(Work {
+            run_id: work.run_id,
+            tool: work.tool,
+            input: work.input.to_string(),
+            tools: Tools::named(work.version_id, work.component_sha256),
+        }));
+    };
+    let seed = seed(&script.seed).ok_or_else(|| unavailable(&"a script came with no seed"))?;
+    Ok(Handed::Script(Script {
         run_id: work.run_id,
-        tool: work.tool,
-        input: work.input.to_string(),
-        tools: Tools::named(work.version_id, work.component_sha256),
+        text: script.text,
+        tools: script.tools.into_iter().map(script_tool).collect(),
+        moment: Moment {
+            unix_seconds: script.unix_seconds,
+            seed,
+        },
+        component_sha256: script.component_sha256,
+    }))
+}
+
+fn script_tool(tool: protocol::ScriptTool) -> ScriptTool {
+    ScriptTool {
+        name: tool.name,
+        fields: tool.fields,
+        description: tool.description,
     }
+}
+
+/// The 32 bytes of a seed written as base64url.
+fn seed(text: &str) -> Option<[u8; 32]> {
+    URL_SAFE_NO_PAD.decode(text).ok()?.try_into().ok()
 }
 
 /// `conductor`'s answer of the component an active version of this sandbox's project kept, read
@@ -134,17 +187,7 @@ impl CallRoute for ConductorCalls {
             endpoint: asked.endpoint.clone(),
             body: asked.body.clone(),
         };
-        let unreadable = || "conductor's decision could not be read".to_owned();
-        let answer = self
-            .0
-            .client
-            .post_json(&path, &body)
-            .await
-            .map_err(|_| "conductor could not be asked".to_owned())?;
-        if answer.status != DECIDED {
-            return Err(format!("conductor answered {}", answer.status));
-        }
-        let decided: protocol::CallDecision = answer.json().map_err(|_| unreadable())?;
+        let decided: protocol::CallDecision = self.0.decided(&path, &body).await?;
         let given = (decided.request, decided.answer, decided.reason);
         match (decided.decision.as_str(), given) {
             ("send", (Some(request), None, None)) => Ok(Decision::Send(request)),
@@ -154,7 +197,84 @@ impl CallRoute for ConductorCalls {
             })),
             ("wait", (None, None, None)) => Ok(Decision::Wait),
             ("refused", (None, None, Some(reason))) => Ok(Decision::Refused(reason)),
-            _ => Err(unreadable()),
+            _ => Err(UNREADABLE.to_owned()),
+        }
+    }
+}
+
+/// `conductor`'s route for the tools a script calls, the same API as the work's.
+#[derive(Clone)]
+pub struct ConductorScriptCalls(ConductorWork);
+
+impl ConductorScriptCalls {
+    /// `conductor` through `client`, for the project `project_id`.
+    pub fn new(client: Link, project_id: &str) -> Self {
+        Self(ConductorWork::new(client, project_id))
+    }
+}
+
+impl ScriptCalls for ConductorScriptCalls {
+    async fn ask(&self, run_id: &str, asked: &AskedTool) -> Result<ToolDecision, String> {
+        let path = format!(
+            "/internal/v1/projects/{}/runs/{run_id}/script-calls",
+            self.0.project_id
+        );
+        let body = protocol::AskedTool {
+            sequence: asked.sequence,
+            tool: asked.tool.clone(),
+            input: asked.input.clone(),
+        };
+        let decided: protocol::ToolDecision = self.0.decided(&path, &body).await?;
+        match (decided.decision.as_str(), decided.output) {
+            ("going", None) => Ok(ToolDecision::Going),
+            ("wait", None) => Ok(ToolDecision::Wait),
+            ("diverged", None) => Ok(ToolDecision::Diverged),
+            ("returned", Some(output)) => Ok(ToolDecision::Returned(output)),
+            ("failed", Some(reason)) => Ok(ToolDecision::Failed(reason)),
+            _ => Err(UNREADABLE.to_owned()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn script_work(seed: &str) -> protocol::Work {
+        serde_json::from_value(json!({
+            "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
+            "tool": "run_script",
+            "input": {},
+            "script": {
+                "text": "list_notes(1)",
+                "tools": [{"name": "list_notes", "fields": ["page"], "description": ""}],
+                "unix_seconds": 7,
+                "seed": seed,
+                "component_sha256": "9f2c",
+            },
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_work_with_a_script_is_a_script_with_its_moment_and_seed() {
+        let handed = work_from_wire(script_work(&URL_SAFE_NO_PAD.encode([9; 32]))).unwrap();
+        let Handed::Script(script) = handed else {
+            panic!("a script was handed out as a tool");
+        };
+        assert_eq!(script.text, "list_notes(1)");
+        assert_eq!(script.tools[0].fields, ["page"]);
+        assert_eq!(script.moment.unix_seconds, 7);
+        assert_eq!(script.moment.seed, [9; 32]);
+        assert_eq!(script.component_sha256, "9f2c");
+    }
+
+    #[test]
+    fn a_script_with_no_seed_of_32_bytes_is_not_run() {
+        for seed in ["", "AAAA", "not base64!"] {
+            assert!(work_from_wire(script_work(seed)).is_err(), "{seed}");
         }
     }
 }

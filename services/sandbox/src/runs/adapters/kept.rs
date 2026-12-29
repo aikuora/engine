@@ -115,15 +115,15 @@ impl Kept {
             .chain_update(compiled)
     }
 
-    /// Keeps `component` as `name`, then removes every other file of the project's folder, so
-    /// earlier versions do not pile up.
+    /// Keeps `component` as `name`, then removes every other file of the folder, so earlier
+    /// versions do not pile up; a folder in it holds what another runtime keeps.
     fn keep(&self, name: &str, component: &Component) -> io::Result<()> {
         let compiled = component.serialize().map_err(io::Error::other)?;
         let _keeping = self.keeping.lock().unwrap_or_else(PoisonError::into_inner);
         self.write(name, &compiled)?;
         for entry in std::fs::read_dir(&self.folder)? {
             let entry = entry?;
-            if entry.file_name() != name {
+            if entry.file_name() != name && !entry.file_type()?.is_dir() {
                 std::fs::remove_file(entry.path())?;
             }
         }

@@ -140,13 +140,26 @@ tasks:
     deps: ['~:build-checks']
     inputs: ['services/**/*.rs', '@group(checks)']
 
+  # The component agents' scripts run on, in target/script, which `sandbox`'s tests run; the image
+  # builds its own with the same script.
+  build-script:
+    command: 'sh services/sandbox/script/build.sh target/script'
+    inputs:
+      - 'services/sandbox/script/build.sh'
+      - 'services/sandbox/script/requirements.txt'
+      - 'services/sandbox/script/runner.py'
+      - 'services/sandbox/script/script.wit'
+      - '.prototools'
+    outputs: ['target/script/script.wasm', 'target/script/script.wasm.sha256']
+
   # Unit tests, the contract tests and the checks' fixture tests; the catalog's tests and the
   # units' tests in PostgreSQL or OpenBao, named `..._in_postgres` or `..._in_openbao`, need
   # containers and run apart. The contracts are inputs, so a hand edit of one reruns the test that
   # compares it with the code.
   test:
     command: "sh tools/cargo.sh nextest run --workspace --locked --no-tests=pass -E 'not binary(~catalog) and not test(~in_postgres) and not test(~in_openbao)'"
-    inputs: ['@group(rust)', 'contracts/**/*', 'tools/checks/tests/**/*', 'deny.toml', '.jscpd.json', '.prototools']
+    deps: ['~:build-script']
+    inputs: ['@group(rust)', 'contracts/**/*', 'tools/checks/tests/**/*', 'services/sandbox/script/**/*', 'deny.toml', '.jscpd.json', '.prototools']
 
   # Writes every generated contract from the code of the unit that owns it: each unit's
   # `its_documents_are_committed` writes its documents instead of comparing them.
@@ -160,10 +173,11 @@ tasks:
 
   # Vulnerabilities in every lockfile. The license list binds what ships, which cargo-deny judges;
   # the pnpm lockfile at the root holds devtools, which the list does not bind, and the one under
-  # `services/sandbox/compiler` holds ComponentizeJS and jco, which ship in `sandbox`'s image.
+  # `services/sandbox/compiler` holds ComponentizeJS and jco, which ship in `sandbox`'s image, as
+  # does what `services/sandbox/script/requirements.txt` names.
   osv:
     command: 'osv-scanner scan source --recursive .'
-    inputs: ['Cargo.lock', 'pnpm-lock.yaml', 'services/sandbox/compiler/pnpm-lock.yaml', 'osv-scanner.toml']
+    inputs: ['Cargo.lock', 'pnpm-lock.yaml', 'services/sandbox/compiler/pnpm-lock.yaml', 'services/sandbox/script/requirements.txt', 'osv-scanner.toml']
 
   # The whole history, with any secret redacted from the output, by `betterleaks.toml`'s rules.
   secrets:
@@ -196,7 +210,8 @@ tasks:
   # Line coverage of every test, measured nightly.
   coverage:
     command: "sh tools/cargo.sh llvm-cov nextest --workspace --locked --no-tests=pass -E 'not binary(~catalog) and not test(~in_postgres) and not test(~in_openbao)'"
-    inputs: ['@group(rust)', 'tools/checks/tests/**/*']
+    deps: ['~:build-script']
+    inputs: ['@group(rust)', 'tools/checks/tests/**/*', 'services/sandbox/script/**/*']
     options:
       runInCI: false
 
@@ -247,6 +262,7 @@ tasks:
       - 'services/conductor/tests/e2e/**/*'
       - '!services/conductor/tests/e2e/generated/**/*'
       - 'services/sandbox/compiler/**/*'
+      - 'services/sandbox/script/**/*'
       - 'compose.yaml'
       - 'Dockerfile'
       - '.dockerignore'

@@ -23,10 +23,11 @@ const POLL_MILLIS: &str = "AIKUORA_SANDBOX_POLL_MILLIS";
 const NODE: &str = "AIKUORA_SANDBOX_NODE";
 const COMPILER: &str = "AIKUORA_SANDBOX_COMPILER";
 const WIT: &str = "AIKUORA_SANDBOX_WIT";
+const SCRIPT: &str = "AIKUORA_SANDBOX_SCRIPT";
 const PROJECT_RUNS: &str = "AIKUORA_SANDBOX_PROJECT_RUNS";
 const PROJECT_MEMORY_MIB: &str = "AIKUORA_SANDBOX_PROJECT_MEMORY_MIB";
 /// Every setting a project process reads, and so all the main process passes it beside its home.
-const PROJECT_SETTINGS: [&str; 10] = [
+const PROJECT_SETTINGS: [&str; 11] = [
     CONDUCTOR_URL,
     EGRESS_URL,
     CA_FILE,
@@ -35,6 +36,7 @@ const PROJECT_SETTINGS: [&str; 10] = [
     NODE,
     COMPILER,
     WIT,
+    SCRIPT,
     PROJECT_RUNS,
     PROJECT_MEMORY_MIB,
 ];
@@ -68,6 +70,8 @@ pub struct Config {
     pub compiler: PathBuf,
     /// The tool interface a build's component is compiled against.
     pub wit: PathBuf,
+    /// The component agents' scripts run on, its SHA-256 beside it.
+    pub script: PathBuf,
     /// How many runs a project process holds at once, and the memory they reserve together.
     pub parallelism: Parallelism,
     /// The home of the process's own user, where a build's Node keeps its cache.
@@ -89,10 +93,12 @@ impl Config {
     pub fn read(
         settings: &Settings<impl Fn(&str) -> Option<String>>,
     ) -> Result<Self, SettingError> {
+        let [node, compiler, wit, script] = image_files(settings)?;
         Ok(Self {
-            node: existing(settings, NODE, Kind::File)?,
-            compiler: existing(settings, COMPILER, Kind::File)?,
-            wit: existing(settings, WIT, Kind::File)?,
+            node,
+            compiler,
+            wit,
+            script,
             conductor_url: settings.internal_url(CONDUCTOR_URL)?,
             egress_url: settings.internal_url(EGRESS_URL)?,
             conductor_socket: settings.optional(CONDUCTOR_SOCKET).map(PathBuf::from),
@@ -104,6 +110,15 @@ impl Config {
             home: settings.optional(HOME).map(PathBuf::from),
         })
     }
+}
+
+/// The files of the image that builds and scripts run with: Node, the compiler, the tool interface
+/// and the component of scripts.
+fn image_files(
+    settings: &Settings<impl Fn(&str) -> Option<String>>,
+) -> Result<[PathBuf; 4], SettingError> {
+    let file = |name| existing(settings, name, Kind::File);
+    Ok([file(NODE)?, file(COMPILER)?, file(WIT)?, file(SCRIPT)?])
 }
 
 impl Supervising {
@@ -209,6 +224,7 @@ mod tests {
             (NODE, file),
             (COMPILER, file),
             (WIT, file),
+            (SCRIPT, file),
         ]
         .iter()
         .chain(extra)
