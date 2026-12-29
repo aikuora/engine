@@ -1,6 +1,6 @@
 //! The isolated runner. Its main process runs as root, asks `conductor` which projects have work,
 //! with `sandbox`'s key to it, and starts one process per project, `sandbox project <id>`, the same
-//! binary, under a user of its own, with only the settings it reads, handing it its project's keys
+//! binary, behind walls of its own (`walls`) and under a user of its own, with only the settings it reads, handing it its project's keys
 //! on its standard input: the one that tags its kept components, and its project's own key to
 //! `conductor`, which it sends on every call of the work API and which `conductor` takes on no
 //! other project's routes. A project process asks for the project's runs while its bounds admit one
@@ -22,6 +22,10 @@ mod keys;
 mod project;
 mod runs;
 mod supervisor;
+mod walls;
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
 use link::{Authority, Link};
 
@@ -33,7 +37,8 @@ use runs::{
     ComponentRuntime, ConductorCalls, ConductorComponents, ConductorWork, EgressGate, Exits, Kept,
     RUN_LIMITS, Running,
 };
-use supervisor::{ConductorIndex, Lodging, Processes};
+use supervisor::{ConductorIndex, ConductorRecord, Lodging, PROVEN, Processes};
+use walls::{ENCLOSED, WARDEN};
 
 /// A project's runs, each within `RUN_LIMITS`, as many at once as `config` admits.
 type ProjectRuns =
@@ -73,20 +78,45 @@ impl Units {
     fn new(config: &Config, key: &str) -> anyhow::Result<Self> {
         let authority = Authority::read(&config.authority)?;
         Ok(Self {
-            conductor: Link::internal(&config.conductor_url, &authority)?.with_key(key),
-            egress: Link::internal(&config.egress_url, &authority)?,
+            conductor: Link::internal_at(
+                &config.conductor_url,
+                &authority,
+                config.conductor_socket.as_deref(),
+            )?
+            .with_key(key),
+            egress: Link::internal_at(
+                &config.egress_url,
+                &authority,
+                config.egress_socket.as_deref(),
+            )?,
         })
     }
+}
+
+/// What a project's process reads beside the image's programs and its own folders: what it runs, the
+/// compiler of its builds with what it needs, and the authority it trusts.
+fn read_by_a_project(config: &Config, program: &Path) -> Vec<PathBuf> {
+    let compiler = config.compiler.parent().unwrap_or(&config.compiler);
+    [
+        program,
+        compiler,
+        &config.node,
+        &config.wit,
+        &config.authority,
+    ]
+    .map(Path::to_path_buf)
+    .to_vec()
 }
 
 /// The main process: one round per poll, each starting a process for every project with work and
 /// none running, each under a user no process had since this start. Its key is drawn anew at each
 /// start, and it empties the kept components' folder and the processes' homes before it starts any
-/// project process, or refuses to start. It alone holds `sandbox`'s key to `conductor`.
+/// project process, and raises every wall once around nothing, or refuses to start. It alone holds `sandbox`'s key to `conductor`.
 async fn supervise(config: &Config, supervising: Supervising) -> anyhow::Result<()> {
     let Supervising {
         conductor_key,
         homes,
+        program,
         passed,
     } = supervising;
     for folder in [&config.compiled, &homes] {
@@ -96,19 +126,30 @@ async fn supervise(config: &Config, supervising: Supervising) -> anyhow::Result<
     }
     let root =
         ConductorRoot::new(&conductor_key).ok_or_else(|| anyhow::anyhow!("no key to conductor"))?;
+    let itself = std::env::current_exe()?;
+    let program = program.unwrap_or_else(|| itself.clone());
     let lodging = Lodging {
         compiled: config.compiled.clone(),
         homes,
+        read: read_by_a_project(config, &program),
+        program,
+        units: supervisor::Units {
+            conductor: config.conductor_url.clone(),
+            egress: config.egress_url.clone(),
+        },
         settings: passed,
     };
-    let program = std::env::current_exe()?;
+    let conductor = Units::new(config, &conductor_key)?.conductor;
     let mut ports = supervisor::Ports {
-        index: ConductorIndex::new(Units::new(config, &conductor_key)?.conductor),
-        workers: Processes::new(program, (Key::drawn()?, root), lodging, supervisor::users()),
+        index: ConductorIndex::new(conductor.clone()),
+        record: ConductorRecord::new(conductor),
+        workers: Processes::new(itself, (Key::drawn()?, root), lodging, supervisor::users()),
     };
+    ports.workers.proven().await?;
     loop {
         // An error leaves the work where conductor holds it; the next round asks again.
         let _started = supervisor::supervise(&mut ports).await;
+        supervisor::report(&mut ports).await;
         tokio::time::sleep(config.poll).await;
     }
 }
@@ -168,14 +209,28 @@ async fn work(config: Config, project: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The processes that serve: the main one, or `project`'s.
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
+async fn serve(project: Option<&str>) -> anyhow::Result<()> {
     let settings = ::config::environment();
     let config = Config::read(&settings)?;
+    match project {
+        None => supervise(&config, Supervising::read(&settings)?).await,
+        Some(project) => work(config, project).await,
+    }
+}
+
+/// The walls stand before any thread starts, since a process that has its own list of processes
+/// for its children may start no more threads.
+fn main() -> anyhow::Result<ExitCode> {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
     match arguments.as_slice() {
-        [] => supervise(&config, Supervising::read(&settings)?).await,
-        [command, project] if command == "project" => work(config, project).await,
+        [] => serve(None)?,
+        ["project", project] => serve(Some(project))?,
+        [command @ (WARDEN | ENCLOSED), plan] => return walls::stand(command, plan),
+        [PROVEN] => {}
         _ => anyhow::bail!("use `sandbox`, or `sandbox project <id>`"),
     }
+    Ok(ExitCode::SUCCESS)
 }

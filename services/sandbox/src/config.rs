@@ -6,6 +6,7 @@ use std::time::Duration;
 use ::config::{SettingError, Settings, invalid};
 
 use crate::runs::{NoRunFits, Parallelism, RUN_LIMITS};
+use crate::supervisor::{CONDUCTOR_SOCKET, EGRESS_SOCKET};
 
 const CONDUCTOR_URL: &str = "AIKUORA_SANDBOX_CONDUCTOR_URL";
 const CONDUCTOR_KEY_FILE: &str = "AIKUORA_SANDBOX_CONDUCTOR_KEY_FILE";
@@ -13,6 +14,9 @@ const EGRESS_URL: &str = "AIKUORA_SANDBOX_EGRESS_URL";
 const CA_FILE: &str = "AIKUORA_SANDBOX_CA_FILE";
 const COMPILED: &str = "AIKUORA_SANDBOX_COMPILED";
 const HOMES: &str = "AIKUORA_SANDBOX_HOMES";
+/// The program each project's process runs, when it is not this binary: the one that attacks the
+/// walls, in the tests.
+const PROJECT_PROGRAM: &str = "AIKUORA_SANDBOX_PROJECT_PROGRAM";
 /// The home of a process's own user, which the main process sets for each project process.
 const HOME: &str = "HOME";
 const POLL_MILLIS: &str = "AIKUORA_SANDBOX_POLL_MILLIS";
@@ -48,6 +52,10 @@ pub struct Config {
     pub conductor_url: String,
     /// `egress`, where a run's call goes: an https URL.
     pub egress_url: String,
+    /// The Unix sockets a project's process, which has no network, reaches `conductor` and `egress`
+    /// through; the main process has none.
+    pub conductor_socket: Option<PathBuf>,
+    pub egress_socket: Option<PathBuf>,
     /// The installation's authority, the only one trusted for `conductor` and `egress`.
     pub authority: PathBuf,
     /// The folder where each project's compiled component is kept, in a folder of its own.
@@ -67,11 +75,13 @@ pub struct Config {
 }
 
 /// What only the main process reads: `sandbox`'s key to `conductor`, from its file, which only
-/// root reads in the container; the folder of the project processes' homes; and the settings a
-/// project process is passed, the ones it reads and no other.
+/// root reads in the container; the folder of the project processes' homes; the program they run,
+/// when it is not this binary; and the settings a project process is passed, the ones it reads and
+/// no other.
 pub struct Supervising {
     pub conductor_key: String,
     pub homes: PathBuf,
+    pub program: Option<PathBuf>,
     pub passed: Vec<(String, String)>,
 }
 
@@ -85,6 +95,8 @@ impl Config {
             wit: existing(settings, WIT, Kind::File)?,
             conductor_url: settings.internal_url(CONDUCTOR_URL)?,
             egress_url: settings.internal_url(EGRESS_URL)?,
+            conductor_socket: settings.optional(CONDUCTOR_SOCKET).map(PathBuf::from),
+            egress_socket: settings.optional(EGRESS_SOCKET).map(PathBuf::from),
             authority: settings.file(CA_FILE)?,
             compiled: existing(settings, COMPILED, Kind::Folder)?,
             poll: poll(settings)?,
@@ -105,6 +117,10 @@ impl Supervising {
         Ok(Self {
             conductor_key: settings.secret_file(CONDUCTOR_KEY_FILE)?,
             homes: existing(settings, HOMES, Kind::Folder)?,
+            program: settings
+                .optional(PROJECT_PROGRAM)
+                .map(|_| existing(settings, PROJECT_PROGRAM, Kind::File))
+                .transpose()?,
             passed,
         })
     }

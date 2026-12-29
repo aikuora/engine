@@ -35,6 +35,11 @@ base URL's host. It refuses an `http` base (`NotInternal`) anywhere but on the l
 (`localhost`, `127.0.0.0/8`, `::1`, as `on_loopback` says), where only the tests' in-process
 fakes listen. A unit builds each such client once at start and clones it into every adapter
 that reaches that unit, so all of them share one pool of connections and their TLS sessions.
+A process with no network, as `sandbox` gives each project's, reaches a unit with
+`Link::internal_at`, through a Unix socket whose other end is a `Carrier` in a process that has one:
+with the `carry` feature, `Carrier::start` takes each connection at its socket to the host and port
+of one base URL and nowhere else, as many at once as its semaphore admits, the rest waiting, and
+closes them all when dropped. It carries bytes, so TLS and its checks stay between the two ends.
 With its `serve` feature, which `conductor`, `egress` and `vault` turn on, `link` gives the
 listener they serve with: `Identity::read` reads a server's certificate chain and its PKCS#8 key
 from their PEM files once at start, refusing a file without one or a key that is not the
@@ -67,8 +72,9 @@ caller's, so its tests give short ones. `path_of` gives the path and query of an
 base, the one way to turn a full address a library builds back into a path `link` sends. `HeaderMap`
 is re-exported so a caller builds headers as `link` sends them.
 Interface: `Link`, `Outgoing`, `Basic`, `Answer`, `ClientError`, `Url`, `HeaderMap`, `USER_AGENT`,
-`StreamRequest`, `StreamLimits`, `Streamed`, `on_loopback`; with `tls`, `Authority` and
-`Link::internal`; with `serve`, `Identity`, `TlsListener`, `ServeError` and `HANDSHAKE_LIMIT`.
+`StreamRequest`, `StreamLimits`, `Streamed`, `on_loopback`; with `tls`, `Authority`,
+`Link::internal` and `Link::internal_at`; with `carry`, `Carrier`; with `serve`, `Identity`,
+`TlsListener`, `ServeError` and `HANDSHAKE_LIMIT`.
 `deny.toml` names the few crates that may wrap an HTTP client, `link` among them.
 
 ## Contracts

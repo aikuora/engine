@@ -232,13 +232,17 @@ services:
 
   sandbox:
     build: { <<: *build, target: sandbox }
-    # An init process reaps the processes a killed build leaves to PID 1.
+    # An init process reaps the processes the main one leaves to PID 1.
     init: true
-    # The main process, root, keeps only what it needs to start each project's process under a user
-    # of its own and give it its folders; no process gains a privilege by running a program.
+    # The main process, root, keeps only what it needs to raise the walls around each project's
+    # process, start it under a user of its own and give it its folders: SYS_ADMIN makes the
+    # namespaces and their mounts, SYS_CHROOT enters the root folder built for it. Docker's AppArmor
+    # profile refuses every mount, so this container runs without it, where the host has AppArmor.
+    # Docker's seccomp profile stays, and no process gains a privilege by running a program: a
+    # project's process holds none, and no project's code runs before it is given up.
     cap_drop: [ALL]
-    cap_add: [SETUID, SETGID, CHOWN, FOWNER, DAC_OVERRIDE]
-    security_opt: ["no-new-privileges:true"]
+    cap_add: [SETUID, SETGID, CHOWN, FOWNER, DAC_OVERRIDE, SYS_ADMIN, SYS_CHROOT]
+    security_opt: ["no-new-privileges:true", "apparmor=unconfined"]
     environment:
       AIKUORA_SANDBOX_CONDUCTOR_URL: https://conductor:8081
       AIKUORA_SANDBOX_CONDUCTOR_KEY_FILE: /var/lib/aikuora/keys/sandbox-key

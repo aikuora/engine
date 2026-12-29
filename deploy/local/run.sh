@@ -14,6 +14,9 @@
 #   run.sh ports    prints `platform=<port>`, `dex=<port>`, `notes=<port>`, `postgres=<port>`,
 #                   `model=<port>`, the test model provider's control port, `team-issuer=<port>`
 #                   and `team-issuer-control=<port>`, the test issuer's
+#   run.sh again <service>
+#                   builds and starts one service again, and no other, with the environment as it
+#                   now is, as the end-to-end test does with `sandbox`
 #   run.sh down     stops and removes everything, volumes included
 #   run.sh prune    removes this repository's images that no container uses, built over a week
 #                   ago, which `up` also does once a week
@@ -310,6 +313,9 @@ case "${1:-}" in
       "$platform_port" "$dex_port" "$notes_port" "$postgres_port" "$model_port"
     printf 'team-issuer=%s\nteam-issuer-control=%s\n' "$team_issuer_port" "$team_issuer_control_port"
     ;;
+  again)
+    compose up --build --detach --wait --wait-timeout 600 --no-deps "$2"
+    ;;
   down)
     compose down --volumes --remove-orphans
     rm -rf "$secrets"
@@ -318,7 +324,7 @@ case "${1:-}" in
     prune
     ;;
   *)
-    echo "usage: run.sh up|ports|down|prune" >&2
+    echo "usage: run.sh up|ports|again <service>|down|prune" >&2
     exit 2
     ;;
 esac

@@ -13,6 +13,11 @@
 # shared.
 
 FROM rust:1.100.1-slim-trixie AS source
+# The C library sandbox filters system calls with, which it links dynamically; before the code, so a
+# change to it never installs this again.
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends libseccomp-dev \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY . .
 
@@ -161,11 +166,12 @@ RUN cd /proof && node /src/services/sandbox/compiler/compile.mjs /proof/tool.wit
 # drawn anew at each start; only root lists them, and only root reaches `keys`, where sandbox's key
 # to conductor is mounted.
 # It is Debian with Node alone, without npm. It keeps Debian's shell, which kills whatever a build
-# leaves running.
+# leaves running. libseccomp is Debian's own package, with its license file, LGPL-2.1: `sandbox` must
+# find it there, never hold a copy of it, or the image is not built.
 FROM debian:trixie-slim AS sandbox
 COPY --from=compiler /usr/local/bin/node /usr/local/bin/node
 RUN apt-get update \
-    && apt-get install --yes --no-install-recommends libatomic1 libstdc++6 \
+    && apt-get install --yes --no-install-recommends libatomic1 libseccomp2 libstdc++6 \
     && rm -rf /var/lib/apt/lists/* \
     && node --version
 RUN install --directory --mode 0711 /var/lib/aikuora/compiled /var/lib/aikuora/homes \
@@ -173,9 +179,24 @@ RUN install --directory --mode 0711 /var/lib/aikuora/compiled /var/lib/aikuora/h
 COPY --from=compiler /src /opt/aikuora
 COPY contracts/external/tool.wit /opt/aikuora/tool.wit
 COPY --from=build /out/sandbox /usr/local/bin/sandbox
+RUN ldd /usr/local/bin/sandbox | grep --quiet "libseccomp.so.2 => /" \
+    && test -s /usr/share/doc/libseccomp2/copyright
 ENV AIKUORA_SANDBOX_NODE=/usr/local/bin/node \
     AIKUORA_SANDBOX_COMPILER=/opt/aikuora/services/sandbox/compiler/compile.mjs \
     AIKUORA_SANDBOX_WIT=/opt/aikuora/tool.wit \
     AIKUORA_SANDBOX_COMPILED=/var/lib/aikuora/compiled \
     AIKUORA_SANDBOX_HOMES=/var/lib/aikuora/homes
 ENTRYPOINT ["sandbox"]
+
+# sandbox with the program that attacks the walls around a project's process, for the tests only:
+# built in a cargo build of its own, and never published.
+FROM source AS attacks-build
+ARG AIKUORA_CARGO_TARGET=engine-cargo-target
+RUN --mount=type=cache,id=engine-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=${AIKUORA_CARGO_TARGET},target=/src/target,sharing=locked \
+    cargo build --release --locked -p attacks \
+    && mkdir -p /out \
+    && cp target/release/attacks /out/
+
+FROM sandbox AS attacks
+COPY --from=attacks-build /out/attacks /usr/local/bin/attacks

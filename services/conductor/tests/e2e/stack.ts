@@ -1,7 +1,7 @@
 // The local stack of an end-to-end test: `deploy/local/run.sh` under a Compose project of the
 // test's own, with, when the test asks, a short time for egress to read a model's answer and the
 // governance clients the installer registers, and what it printed; a unit stopped and started
-// again; `sandbox`'s process of a project gone once it idled; SQL in either database as
+// again; `sandbox` started again to attack its walls; its process of a project gone once it idled; SQL in either database as
 // PostgreSQL's superuser; every log, row and container configuration the stack holds, with the
 // files of the keys it made, for the search for secrets; and `probe.mjs` run by Node where an
 // attacker stands: a container of its own on one of the stack's networks, or `sandbox`'s container
@@ -30,6 +30,12 @@ const POSTGRES_IMAGE = "postgres:18-alpine";
 const PROBE = join(import.meta.dirname, "probe.mjs");
 /** Where `sandbox`'s container mounts the installation's authority. */
 const SANDBOX_AUTHORITY = "/run/secrets/ca";
+
+/** What makes `sandbox` run the program that attacks its walls, in the image that holds it. */
+const ATTACKING = {
+  AIKUORA_SANDBOX_TARGET: "attacks",
+  AIKUORA_SANDBOX_PROJECT_PROGRAM: "/usr/local/bin/attacks",
+};
 
 /** One check of `probe.mjs`: what it tries, and where. */
 export interface Check {
@@ -74,6 +80,10 @@ export class Stack {
   readonly modelCallTime: string;
   /** The governance clients conductor is installed with, as their JSON list; empty, none. */
   readonly clients: string;
+  /** Whether each project's process attacks its walls before it works. */
+  private attacking = false;
+  /** What `sandbox` logged before it was started again to attack. */
+  private earlier = "";
 
   constructor(name: string, modelCallTime = "", clients = "") {
     this.name = name;
@@ -88,6 +98,7 @@ export class Stack {
       AIKUORA_LOCAL_PROJECT: this.name,
       AIKUORA_MODEL_CALL_TIME: this.modelCallTime,
       AIKUORA_CONDUCTOR_GOVERNANCE_CLIENTS: this.clients,
+      ...(this.attacking ? ATTACKING : {}),
     };
     const running = run("sh", ["deploy/local/run.sh", ...args], {
       cwd: ROOT,
@@ -101,6 +112,27 @@ export class Stack {
   /** Starts the stack; what `run.sh up` printed, the operator's credential among it. */
   async up(): Promise<Printed> {
     return printedOf(await this.local(["up"]));
+  }
+
+  /** Starts `sandbox` again with the program that attacks the walls in each project's process, and
+   * nothing else. */
+  async attack(): Promise<void> {
+    this.earlier = await this.log("sandbox");
+    this.attacking = true;
+    await this.local(["again", "sandbox"]);
+  }
+
+  /** What `service`'s container logged since it was made. */
+  async log(service: string): Promise<string> {
+    const args = ["logs", this.container(service)];
+    const { stdout, stderr } = await run("docker", args, { maxBuffer: OUTPUT_BYTES });
+    return stdout + stderr;
+  }
+
+  /** When `service`'s container last started. */
+  async startedAt(service: string): Promise<string> {
+    const args = ["inspect", "-f", "{{.State.StartedAt}}", this.container(service)];
+    return (await run("docker", args)).stdout.trim();
   }
 
   /** The file conductor reads the keys it signs platform tokens with from, as `up` wrote it. */
@@ -242,6 +274,7 @@ export class Stack {
       const { stdout, stderr } = await run("docker", ["logs", name], { maxBuffer: OUTPUT_BYTES });
       logs.set(name, stdout + stderr);
     }
+    if (this.earlier !== "") logs.set("sandbox, before the attacks", this.earlier);
     const audit = ["exec", this.container("openbao"), "cat", "/openbao/logs/audit.log"];
     logs.set("openbao audit log", (await run("docker", audit, { maxBuffer: OUTPUT_BYTES })).stdout);
     return logs;

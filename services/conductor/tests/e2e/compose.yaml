@@ -4,7 +4,17 @@
 # configuration never holds it. Compose reads every path from the first file's folder, the
 # repository's root.
 
+# `sandbox` is built as it ships unless a test names the target `attacks` in AIKUORA_SANDBOX_TARGET and
+# its program in AIKUORA_SANDBOX_PROJECT_PROGRAM, which then attacks its walls in each project's
+# process.
+
 services:
+  sandbox:
+    build:
+      target: ${AIKUORA_SANDBOX_TARGET:-sandbox}
+    environment:
+      AIKUORA_SANDBOX_PROJECT_PROGRAM: ${AIKUORA_SANDBOX_PROJECT_PROGRAM:-}
+
   notes:
     image: node:26.15.0-trixie-slim
     command: ["node", "/app/server.ts"]

@@ -134,6 +134,22 @@ test("each image is the engine's, by its variable, or another's by tag and diges
   assert.deepEqual([...used].toSorted(), IMAGES.toSorted());
 });
 
+test("only sandbox is given a capability or runs without AppArmor's profile, and exactly those its walls need", () => {
+  const walls = ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID", "SYS_ADMIN", "SYS_CHROOT"];
+  for (const composed of [root, dev]) {
+    for (const [name, given] of Object.entries(composed.services)) {
+      assert.notEqual(given.privileged, true, name);
+      const added = (given.cap_add ?? []).toSorted();
+      const loosened = (given.security_opt ?? []).filter((option) => option.includes("unconfined"));
+      assert.deepEqual(added, name === "sandbox" ? walls : [], name);
+      assert.deepEqual(loosened, name === "sandbox" ? ["apparmor=unconfined"] : [], name);
+    }
+    const { cap_drop: dropped, security_opt: options } = service(composed, "sandbox");
+    assert.deepEqual(dropped, ["ALL"]);
+    assert.ok(options?.includes("no-new-privileges:true"));
+  }
+});
+
 test("each service keeps the root compose.yaml's secrets, privileges and networks", () => {
   for (const [name, protectedBy] of Object.entries(root.services)) {
     const ours = service(dev, name);

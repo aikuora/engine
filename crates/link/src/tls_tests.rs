@@ -76,6 +76,58 @@ async fn a_client_reaches_a_server_its_authority_certified_for_that_name() {
     assert_eq!((answer.status, answer.body.as_slice()), (200, &b"ok"[..]));
 }
 
+/// A Unix socket whose connections are carried to `address`, at most `at_once` at a time.
+#[cfg(feature = "carry")]
+fn carried(folder: &std::path::Path, address: SocketAddr, at_once: usize) -> (PathBuf, Carrier) {
+    let path = folder.join("unit");
+    let socket = tokio::net::UnixListener::bind(&path).unwrap();
+    let at_once = Arc::new(tokio::sync::Semaphore::new(at_once));
+    let carrier = Carrier::start(socket, &at_localhost(address), at_once).unwrap();
+    (path, carrier)
+}
+
+#[cfg(feature = "carry")]
+#[tokio::test]
+async fn a_client_with_no_network_reaches_a_server_through_a_socket_and_still_checks_it() {
+    let folder = scratch("carried");
+    let authority = keys::Authority::new().unwrap();
+    let address = serving(&authority, "localhost", &folder).await;
+    let (socket, carrier) = carried(&folder, address, 1);
+    let trusted = trusting(&authority, &folder);
+    // The name resolves nowhere: only the certificate's check and the socket's end matter.
+    let base = at_localhost(address);
+    let client = Link::internal_at(&base, &trusted, Some(&socket)).unwrap();
+    let answer = client.post_json("/answer", &"hello").await.unwrap();
+    assert_eq!(answer.body, b"ok");
+    let other = Link::internal_at("https://nowhere.invalid:1", &trusted, Some(&socket)).unwrap();
+    drop(client);
+    let refused = format!("{:?}", other.post_json("/answer", &"hello").await);
+    assert!(refused.contains("NotValidForName"), "{refused}");
+    drop(carrier);
+    let client = Link::internal_at(&base, &trusted, Some(&socket)).unwrap();
+    assert!(client.post_json("/answer", &"hello").await.is_err());
+}
+
+#[cfg(feature = "carry")]
+#[tokio::test]
+async fn connections_past_the_limit_wait_for_one_to_close() {
+    let folder = scratch("limit");
+    let authority = keys::Authority::new().unwrap();
+    let address = serving(&authority, "localhost", &folder).await;
+    let (socket, _carrier) = carried(&folder, address, 1);
+    let held = tokio::net::UnixStream::connect(&socket).await.unwrap();
+    // Held open and silent, it takes the only place.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let trusted = trusting(&authority, &folder);
+    let client = Link::internal_at(&at_localhost(address), &trusted, Some(&socket)).unwrap();
+    let asking = tokio::spawn(async move { client.post_json("/answer", &"hello").await });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!asking.is_finished());
+    drop(held);
+    let answered = tokio::time::timeout(PROMPTLY, asking).await.unwrap();
+    assert_eq!(answered.unwrap().unwrap().body, b"ok");
+}
+
 #[tokio::test]
 async fn a_server_another_authority_certified_is_refused() {
     let folder = scratch("other-authority");

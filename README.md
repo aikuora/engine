@@ -8,7 +8,8 @@ checks, git hooks and workflows that judge every change, for the people and agen
 
 ## How to run it
 
-Install proto, the C toolchain with git (on a Mac, `xcode-select --install`), and Docker: the docker
+Install proto, the C toolchain with git (on a Mac, `xcode-select --install`; on Linux, also the
+headers of libseccomp, `libseccomp-dev` in Debian and Ubuntu), and Docker: the docker
 CLI with a running Docker engine and the Compose plugin, from any provider (Docker Desktop, OrbStack,
 Colima). The repository installs everything else, Rust included, and its tasks use the current
 Docker context. Every command runs from the repository's root and works as written in a clean clone.

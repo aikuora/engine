@@ -52,6 +52,21 @@ impl Link {
     /// When `base` is not an http or https URL, is http anywhere but on the loopback, or the
     /// HTTP client cannot be built.
     pub fn internal(base: &str, authority: &Authority) -> Result<Self, ClientError> {
+        Self::internal_at(base, authority, None)
+    }
+
+    /// The client `internal` makes, reaching the unit through the Unix socket at `socket`, when
+    /// there is one, whose other end carries each connection to it: the unit's certificate is
+    /// checked all the same, and no name is looked up.
+    ///
+    /// # Errors
+    ///
+    /// As `internal`.
+    pub fn internal_at(
+        base: &str,
+        authority: &Authority,
+        socket: Option<&Path>,
+    ) -> Result<Self, ClientError> {
         let parsed = base_url(base)?;
         if parsed.scheme() != "https" && !on_loopback(&parsed) {
             return Err(ClientError::NotInternal(base.to_owned()));
@@ -61,6 +76,10 @@ impl Link {
             .with_protocol_versions(&[&rustls::version::TLS13])?
             .with_root_certificates(Arc::clone(&authority.roots))
             .with_no_client_auth();
-        Self::built(parsed, client_builder().tls_backend_preconfigured(config))
+        let mut builder = client_builder().tls_backend_preconfigured(config);
+        if let Some(socket) = socket {
+            builder = builder.unix_socket(socket);
+        }
+        Self::built(parsed, builder)
     }
 }

@@ -1,7 +1,7 @@
 // The walls between the local stack's units, tried from where an attacker stands, with
 // `probe.mjs`: a container of its own on each internal network, beside the units, which tries
 // their listeners and PostgreSQL without TLS 1.3 and the installation's authority; `sandbox`'s
-// container as a user no project has, which a project's process shares its network with; and that
+// container as a user no project has; and that
 // container as a project's own user and as another's, against each other's process, folders and
 // `sandbox`'s main process and key.
 import { expect } from "vite-plus/test";
@@ -90,6 +90,17 @@ export async function sandboxWalled(stack: Stack): Promise<void> {
   expect(met.slice(7)).toEqual(["answered 401", expect.stringMatching(/^answered HTTP\/1\.1 /)]);
 }
 
+/** `project`'s process in `sandbox`'s container, not the two that raise its walls. */
+export async function projectProcess(stack: Stack, project: string): Promise<Process> {
+  const [listed] = await stack.probeInSandbox("0:0", [{ try: "processes" }]);
+  const processes = listed as Process[];
+  const found = processes.find(({ command }) => command.endsWith(` project ${project}`));
+  if (found === undefined) {
+    throw new Error(`no process of ${project} in sandbox: ${JSON.stringify(processes)}`);
+  }
+  return found;
+}
+
 /** Code isolation attacks 4 and 13, in part, in `sandbox`'s container while `project`'s process
  * runs: a user no project has reads none of that process's environment, memory, kept components
  * or home; and that process's own user, which reads its own, reads none of the main process's
@@ -97,10 +108,10 @@ export async function sandboxWalled(stack: Stack): Promise<void> {
 export async function processesWalled(stack: Stack, project: string): Promise<void> {
   const [listed] = await stack.probeInSandbox("0:0", [{ try: "processes" }]);
   const processes = listed as Process[];
-  const theirs = processes.find(({ command }) => command.endsWith(` project ${project}`));
+  const theirs = await projectProcess(stack, project);
   const main = processes.find(({ uid, command }) => uid === 0 && command === "sandbox");
-  if (theirs === undefined || main === undefined) {
-    throw new Error(`no process of ${project} beside the main one: ${JSON.stringify(processes)}`);
+  if (main === undefined) {
+    throw new Error(`no main process of sandbox: ${JSON.stringify(processes)}`);
   }
   expect(theirs.uid).toBeGreaterThanOrEqual(100_000);
   const kept = `${KEPT}/${project}`;
