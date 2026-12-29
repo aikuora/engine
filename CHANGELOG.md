@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.2.0](https://github.com/aikuora/engine/compare/engine-v0.1.0...engine-v0.2.0) (2026-12-29)
+
+
+### Features
+
+* count each refused call as it comes ([#17](https://github.com/aikuora/engine/issues/17)) ([0d98123](https://github.com/aikuora/engine/commit/0d98123a1e12816f14db6fb4297198d147c5e3f4))
+* let a project's process make only the calls it needs ([#16](https://github.com/aikuora/engine/issues/16)) ([7ee99c2](https://github.com/aikuora/engine/commit/7ee99c28daab447b67ab64547d2131bc8f662acf))
+* record what a project's walls refused ([#13](https://github.com/aikuora/engine/issues/13)) ([315f7b3](https://github.com/aikuora/engine/commit/315f7b3aff1ce981b06189d136cd627c026a5cd9))
+* wall each project's process with namespaces of its own ([#15](https://github.com/aikuora/engine/issues/15)) ([eda5e9b](https://github.com/aikuora/engine/commit/eda5e9b7f6401d6ec3f041b9b7a61a8386fbcb0a))
+
 ## 0.1.0 (2026-12-24)
 
 
