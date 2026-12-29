@@ -78,6 +78,7 @@ issuer
 client id
 client secret
 test app client id
+second test app client id
 test app client secret at Dex
 project admin, who redeems the invitation
 project admin password

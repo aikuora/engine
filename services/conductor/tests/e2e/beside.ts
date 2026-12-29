@@ -11,11 +11,12 @@ import * as notes from "./fixtures/notes.ts";
 import type { TestModel } from "./model.ts";
 import type { Client } from "./sessions.ts";
 import { client } from "./sessions.ts";
-import { Talk, ended } from "./talk.ts";
+import { Talk, ended, isA } from "./talk.ts";
 
 /** The model of the other project's agent, whose answers are scripted apart. */
 export const GREEDY_MODEL = "claude-haiku-5-5";
-/** How many of its scripts are under way at once: over the 8 a project's process runs. */
+/** How many of its scripts a project's process runs at once, and how many are asked for, over it. */
+const RUN_AT_ONCE = 8;
 const AT_ONCE = 12;
 /** Each goes past a limit of its own. */
 const GREEDY = [
@@ -39,7 +40,7 @@ export function sessionsOf(platform: string, project: string, app: TestApp): Cli
   return client({ platform, project, token: app.token, reconnectMs: 200 });
 }
 
-/** What `act` answers while `app`'s project runs its scripts, and how many of them ended. */
+/** What `act` answers while `app`'s project runs as many scripts as it may, and how many began. */
 export async function beside<T>(
   app: Client,
   model: TestModel,
@@ -55,18 +56,19 @@ export async function beside<T>(
       const talk = await Talk.open(app, AGENT);
       await model.script({ choices: [{ tool: "run_script", input: { script: text } }] });
       const turn = await talk.send("go past your limits");
+      await talk.until((item) => isA(item, "script"));
+      scripts += 1;
       await talk.until((item) => ended(item));
       expect(talk.one(turn, "script_ended")).toMatchObject({
         state: "failed",
         error: { code: "script_failed" },
       });
-      scripts += 1;
     }
   };
   const all = Promise.all(Array.from({ length: AT_ONCE }, one));
   try {
+    await expect.poll(() => scripts, { timeout: 60_000 }).toBeGreaterThanOrEqual(RUN_AT_ONCE);
     const answer = await act();
-    expect(scripts).toBeGreaterThan(0);
     return { scripts, answer };
   } finally {
     on = false;
