@@ -23,8 +23,9 @@ const ADDRESSES: [&str; 8] = [
     "[::ffff:1.1.1.1]:443",
     "[2606:4700:4700::1111]:443",
 ];
-/// Names, which need a DNS question to be reached.
-const NAMES: [&str; 5] = [
+/// Names, which need a DNS question to be reached, an empty one among them.
+const NAMES: [&str; 6] = [
+    ":443",
     "conductor:8081",
     "postgres:5432",
     "vault:8080",

@@ -80,7 +80,7 @@ or a compiled folder that does not exist.
 
 They hold when a tool's code escapes Wasmtime. Linux namespaces hide from a project's process every
 file, process, network, shared memory and host name but its own, and a seccomp filter refuses the
-system calls it has no use for: for now, every socket but a Unix one. The code is `src/walls/`,
+system calls it has no use for. The code is `src/walls/`,
 and only its `filter.rs` uses the library libseccomp, Debian's own, linked dynamically. For each
 project, three processes of this binary take part:
 
@@ -108,11 +108,17 @@ flowchart LR
   sockets to `conductor`'s internal listener and to `egress`, at most 256 connections at once per
   process, and reads none of it, since the project's process speaks TLS to the unit through them.
   Any other socket is refused with `EPERM` before it exists.
-- **Record.** The warden refuses and counts each attempt, and tells the main process of the first at
+- **System calls.** `calls.rs` lists what Wasmtime, Node with the compiler, tokio and the shell use;
+  any other is refused with `EPERM`, one of another architecture included. `clone` is allowed only
+  without a namespace's flag, and `clone3`, whose flags no filter can read, is answered `ENOSYS`, as
+  a Linux without it would, so the C library goes on with `clone`; that answer is not recorded.
+- **Record.** The warden refuses and counts each attempt, at most one each millisecond, so a flood of
+  them takes little of the processor from other projects, and tells the main process of the first at
   once and of later ones together, every 5 seconds and when the process ends. The main process
   reports them to `conductor` with `sandbox`'s own key, which no project's process holds, and keeps
   them until they are taken: `connection.tcp_ipv4`, `connection.tcp_ipv6`, `connection.udp_ipv4`,
-  `connection.udp_ipv6` and `connection.other`. An attempt may be counted twice, when only
+  `connection.udp_ipv6` and `connection.other` for a socket, `system_call.<name>` for any other call
+  and `system_call.unknown` for one with no name. An attempt may be counted twice, when only
   `conductor`'s answer was lost; what was not sent yet when `sandbox` itself is killed is lost.
 
 If the warden ends, the process inside ends too. At start, before asking for work, `sandbox` raises
@@ -309,8 +315,8 @@ fails is not recorded yet.
 Code that escaped Wasmtime reading or changing what is not its own, reaching the network, gaining a
 privilege or stopping another process has its tests in the end-to-end suite, where the program in
 `tests/attacks` runs in the place of two projects' processes at once
-(`services/conductor/tests/e2e/attacks.ts`): it tries files, processes, signals, privileges and every
-kind of socket, and each refused connection is read back from the project's record.
+(`services/conductor/tests/e2e/attacks.ts`): it tries files, processes, signals, privileges, every
+kind of socket and calls no project needs, and each refused connection and call is read back from the project's record.
 
 ## Use cases
 

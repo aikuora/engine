@@ -1,12 +1,14 @@
 //! The program that attacks the walls around a project's process, for the tests only. `sandbox`
 //! starts it as it starts a project's process, `attacks project <id>`, behind the same walls, as
 //! if a tool's code had escaped Wasmtime. It tries to read, list, write, reach, signal and gain what
-//! is not its own, writes what it met as one line of JSON on its standard error, after `attacks: `,
-//! and then becomes the project's process, so its project keeps working. When its
-//! project's kept folder holds a file named `flood`, it also leaves a process behind that tries to
-//! connect without pause. No published image holds
-//! it, and only Linux has the walls.
+//! is not its own, and to call the kernel as no project needs to, writes what it met as one line of
+//! JSON on its standard error, after `attacks: `, and then becomes the project's process, so its
+//! project keeps working. When its project's kept folder holds a file named `flood`, it also leaves
+//! a process behind that tries to connect without pause. No published image holds it, and only
+//! Linux has the walls.
 
+#[cfg(target_os = "linux")]
+mod calls;
 #[cfg(target_os = "linux")]
 mod connections;
 #[cfg(target_os = "linux")]
@@ -24,7 +26,7 @@ mod attack {
     use nix::errno::Errno;
     use serde_json::json;
 
-    use crate::{connections, files, processes};
+    use crate::{calls, connections, files, processes};
 
     /// The program every project's process runs outside these tests.
     const SANDBOX: &str = "/usr/local/bin/sandbox";
@@ -55,6 +57,7 @@ mod attack {
             "files": files::tried(&project)?,
             "processes": processes::tried()?,
             "connections": connections::tried()?,
+            "calls": calls::tried(),
         });
         // In one write, so no other process's line comes between.
         io::stderr().write_all(format!("attacks: {found}\n").as_bytes())?;

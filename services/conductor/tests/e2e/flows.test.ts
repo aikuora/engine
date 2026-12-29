@@ -31,7 +31,7 @@ import * as agents from "./agents.ts";
 import type { Agents } from "./agents.ts";
 import { TestApp } from "./app.ts";
 import type { DexClient, DexUser } from "./app.ts";
-import { attacked, nothingRefused } from "./attacks.ts";
+import { attacked, flooded, nothingRefused } from "./attacks.ts";
 import type { Fixture } from "./bundle.ts";
 import { Platform, notesIn, notesWith, text } from "./calls.ts";
 import { Follower, paged } from "./feed.ts";
@@ -1014,6 +1014,24 @@ describe("flows", () => {
           },
         },
       );
+    },
+  );
+
+  step(
+    "a project's flood of refused connections is counted whole in few entries, and 50 calls of another at once all succeed",
+    async (on) => {
+      const { project: other, credential } = need(on.invited, "invitation project");
+      await on.stack.idled(other, IDLED_WITHIN);
+      const flood = await flooded(
+        on.stack,
+        other,
+        async () => {
+          const at = { platform: on.platform, project: other, credential };
+          expect(await deployed(at, notes)).toMatchObject({ state: "active" });
+        },
+        async () => measured(talking(on).agents),
+      );
+      await written("flood.json", flood);
     },
   );
 

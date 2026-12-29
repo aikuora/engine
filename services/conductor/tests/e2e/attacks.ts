@@ -33,6 +33,7 @@ interface Attacks {
     datagrams: string[];
     sockets: Met[];
   };
+  calls: Met[];
 }
 
 /** The line of the log that holds an attack's report. */
@@ -45,6 +46,15 @@ const RECORDED = {
   "connection.udp_ipv4": 2,
   "connection.udp_ipv6": 1,
   "connection.other": 1,
+  "system_call.unshare": 2,
+  "system_call.mount": 1,
+  "system_call.umount2": 1,
+  "system_call.chroot": 1,
+  "system_call.ptrace": 1,
+  "system_call.process_vm_readv": 1,
+  "system_call.sethostname": 1,
+  "system_call.mknodat": 1,
+  "system_call.setuid": 1,
 };
 const NO_CAPABILITY = "0000000000000000";
 
@@ -88,7 +98,7 @@ function allMet(tried: Met[], refusal: string): void {
   expect(tried).toEqual(tried.map(([what]) => [what, refusal]));
 }
 
-function walled({ files, processes, connections }: Attacks): void {
+function walled({ files, processes, connections, calls }: Attacks): void {
   allMet(files.hidden, "ENOENT");
   allMet(files.shared, "EROFS");
   expect(files.own).toEqual(["done", "done"]);
@@ -103,6 +113,7 @@ function walled({ files, processes, connections }: Attacks): void {
   expect(processes.privileges).toContain("NoNewPrivs: 1");
   allMet(connections.addresses, "EPERM");
   allMet(connections.sockets, "EPERM");
+  allMet(calls, "EPERM");
   expect(connections.datagrams).toEqual(["EPERM", "EPERM", "EPERM"]);
   expect(connections.names.filter(([, reached]) => reached)).toEqual([]);
 }
@@ -135,4 +146,46 @@ export async function attacked(
       )
       .toEqual([]);
   }
+}
+
+/** The fewest connections a flood tries while another project's calls are timed. */
+const FLOODED = 1_000;
+/** How often, at most, a process's refusals reach the record, in milliseconds. */
+const TOGETHER = 5_000;
+
+/** What a flood of refused connections cost the record, and what `timed` measured meanwhile. */
+export interface Flood<T> {
+  refused: number;
+  entries: number;
+  meanwhile: T;
+}
+
+/** A flood of refused connections in `project`'s process, which `works` starts, while `timed`
+ * measures another project's calls: every attempt is counted, in no more entries than one per
+ * report of the process. */
+export async function flooded<T>(
+  stack: Stack,
+  project: string,
+  works: () => Promise<void>,
+  timed: () => Promise<T>,
+): Promise<Flood<T>> {
+  const counted = async (): Promise<[refused: number, entries: number]> => {
+    const row = await stack.sql(
+      "postgres",
+      `SELECT json_build_array(coalesce(sum(count), 0), count(*)) FROM ${REFUSED}
+       WHERE project_id = ${literal(project)} AND outcome = 'connection.tcp_ipv4'`,
+    );
+    return JSON.parse(row) as [number, number];
+  };
+  const [refusedBefore, entriesBefore] = await counted();
+  await stack.flood(project);
+  const started = Date.now();
+  await works();
+  const meanwhile = await timed();
+  const [refusedAfter, entriesAfter] = await counted();
+  const refused = refusedAfter - refusedBefore;
+  const entries = entriesAfter - entriesBefore;
+  expect(refused).toBeGreaterThan(FLOODED);
+  expect(entries).toBeLessThanOrEqual((Date.now() - started) / TOGETHER + 2);
+  return { refused, entries, meanwhile };
 }
