@@ -8,7 +8,7 @@ publish.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 anyhow.workspace = true
-nix = { workspace = true, features = ["signal", "socket", "user"] }
+nix = { workspace = true, features = ["fs", "hostname", "mount", "ptrace", "sched", "signal", "socket", "uio", "user"] }
 serde_json.workspace = true
 
 [lints]

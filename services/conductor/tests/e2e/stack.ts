@@ -122,6 +122,13 @@ export class Stack {
     await this.local(["again", "sandbox"]);
   }
 
+  /** Makes the next process of `project` in `sandbox` try to connect without pause while it works,
+   * once `attack` started `sandbox` again. */
+  async flood(project: string): Promise<void> {
+    const asked = `/var/lib/aikuora/compiled/${project}/flood`;
+    await run("docker", ["exec", this.container("sandbox"), "touch", asked]);
+  }
+
   /** What `service`'s container logged since it was made. */
   async log(service: string): Promise<string> {
     const args = ["logs", this.container(service)];

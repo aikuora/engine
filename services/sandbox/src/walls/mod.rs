@@ -1,6 +1,6 @@
 //! The walls around each project's process, which hold when its code escapes Wasmtime: Linux
 //! namespaces of its own, so it finds no file, process, network, shared memory or host name but
-//! those it is given; and a filter of its system calls, which lets it make no socket but a Unix one.
+//! those it is given; and a filter that refuses every system call it has no use for.
 //! Three processes of this same binary take part for each project:
 //!
 //! - the warden, `sandbox warden <plan>`, started by the main process as root, which makes the
@@ -14,6 +14,8 @@
 //! No process runs a project's code while it is root. Only Linux has these walls; elsewhere, where
 //! only the tests run, nothing is started.
 
+#[cfg(target_os = "linux")]
+mod calls;
 #[cfg(target_os = "linux")]
 mod enclosed;
 #[cfg(target_os = "linux")]

@@ -38,9 +38,19 @@ jobs:
       - run: sh tools/cargo.sh clippy --workspace --all-targets --locked
       - run: sh tools/cargo.sh nextest run --workspace --locked --no-run
 
+  # On each architecture a release publishes, since the system calls sandbox lets a project's process
+  # make have other names on each.
   e2e:
-    name: end-to-end test
-    runs-on: ubuntu-24.04-arm
+    name: end-to-end test (${{ matrix.architecture }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: arm64
+            runner: ubuntu-24.04-arm
+          - architecture: amd64
+            runner: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

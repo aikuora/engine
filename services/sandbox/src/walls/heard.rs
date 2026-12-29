@@ -14,8 +14,9 @@ use super::tally::Tally;
 
 /// How long later refusals wait to be told together.
 const TOGETHER: Duration = Duration::from_secs(5);
-/// How long to wait before listening again after a call whose caller had ended.
-const AGAIN: Duration = Duration::from_millis(1);
+/// How long the next refused call waits for its answer after one. The caller waits meanwhile, so a
+/// flood takes little of the processor from other projects; no normal work has a call refused.
+const PACE: Duration = Duration::from_millis(1);
 
 /// The refusals counted and not told yet, and what wakes the thread that tells them.
 #[derive(Default)]
@@ -68,13 +69,12 @@ fn hear(given: &Receiver<RawFd>, counted: &Counted) {
         return;
     };
     loop {
-        match refused(listener) {
-            Ok(tried) => {
-                lock(&counted.tally).add(tried, 1);
-                counted.any.notify_one();
-            }
-            Err(_) => thread::sleep(AGAIN),
+        // It fails when the caller ended first, which leaves nothing to count.
+        if let Ok(tried) = refused(listener) {
+            lock(&counted.tally).add(tried, 1);
+            counted.any.notify_one();
         }
+        thread::sleep(PACE);
     }
 }
 
