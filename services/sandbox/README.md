@@ -266,6 +266,10 @@ When a tool's run waits for an approval, the attempt ends `waiting`, once `condu
 component it began with, and nothing of it stays in memory. The script runs again from its first line once the approval comes: with the same clock and
 random numbers it asks for the same tools, whose saved results `conductor` answers.
 
+A project's scripts compute on at most a quarter of the machine's CPUs, and at least one, taken in turns of
+one tick of the engine, so those that compute without end leave the calls of other projects the rest. A script waiting
+for a tool holds no turn; one waiting for its turn spends its own time.
+
 A project's process holds up to 8 scripts at once, apart from its tools' two bounds, so scripts that
 wait for a tool never take the place the tool needs. Together they may hold 2 GiB beside the tools'
 budget. A script whose tool's run goes on asks again as soon as a run of its process ends, or after a

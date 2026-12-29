@@ -14,6 +14,7 @@ use super::super::super::domain::{AskedTool, REFUSED_MAX, ScriptLimits, ScriptSt
 use super::super::super::ports::{NotAsked, ScriptCalls, Signals};
 use super::super::limits::Bounded;
 use super::system::{System, Systems};
+use super::turns::Place;
 
 wasmtime::component::bindgen!({
     path: "script/script.wit",
@@ -45,6 +46,8 @@ pub struct ScriptHost<C> {
     pub memory: Bounded,
     pub limits: ScriptLimits,
     pub waited: Waited,
+    /// Its turn to compute, left while it waits for a tool.
+    pub place: Place,
     pub made: u32,
     pub printed: String,
     /// The bytes what it printed takes as JSON.
@@ -99,9 +102,11 @@ impl<C: ScriptCalls> Host for ScriptHost<C> {
             input,
         };
         let began = Instant::now();
+        self.place.leave();
         let decided = self.answered(&asked).await;
         let waited = u64::try_from(began.elapsed().as_micros()).unwrap_or(u64::MAX);
         self.waited.fetch_add(waited, Ordering::Relaxed);
+        self.place.take().await;
         match decided {
             ToolDecision::Returned(output) => Ok(Ok(output)),
             ToolDecision::Failed(reason) => Ok(Err(reason)),

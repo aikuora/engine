@@ -4,6 +4,7 @@ use std::future::{Future, ready};
 use std::sync::Mutex;
 
 use super::super::super::super::domain::{Moment, SCRIPT_LIMITS};
+use super::super::turns::Turns;
 use super::*;
 
 /// Tools that are always answered the same, and what was asked last.
@@ -94,6 +95,7 @@ fn answering(answer: Result<ToolDecision, NotAsked>) -> ScriptHost<Always> {
         memory: Bounded::new(0),
         limits: SCRIPT_LIMITS,
         waited: Waited::default(),
+        place: Turns::of(1).place(),
         made: 0,
         printed: String::new(),
         printed_bytes: 0,

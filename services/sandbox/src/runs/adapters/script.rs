@@ -5,6 +5,7 @@
 
 mod host;
 mod system;
+mod turns;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -22,6 +23,7 @@ use super::kept::Kept;
 use super::limits::Bounded;
 use host::{Script, ScriptHost, Tool, Waited};
 use system::System;
+use turns::Turns;
 
 /// What the file of a component's SHA-256 adds to the component's own name.
 const SHA256_SUFFIX: &str = ".sha256";
@@ -71,6 +73,7 @@ pub struct PythonRuntime<S> {
     kept: KeptScripts,
     source: S,
     limits: ScriptLimits,
+    turns: Turns,
     loaded: OnceCell<Component>,
 }
 
@@ -89,6 +92,7 @@ impl<S: ScriptComponents> PythonRuntime<S> {
             kept,
             source,
             limits,
+            turns: Turns::here(),
             loaded: OnceCell::new(),
         })
     }
@@ -184,6 +188,7 @@ impl<S: ScriptComponents> PythonRuntime<S> {
             memory: Bounded::new(self.limits.memory_bytes),
             limits: self.limits,
             waited: Arc::clone(&clock.waited),
+            place: self.turns.place(),
             made: 0,
             printed: String::new(),
             printed_bytes: 0,
@@ -197,7 +202,18 @@ impl<S: ScriptComponents> PythonRuntime<S> {
             clock.clone(),
             Duration::from_millis(self.limits.time_millis),
         );
-        super::engine::cut(&mut store, move || clock.spent() < limit);
+        let place = store.data().place.clone();
+        super::engine::cut(
+            &mut store,
+            move || clock.spent() < limit,
+            move || {
+                let place = place.clone();
+                async move {
+                    tokio::task::yield_now().await;
+                    place.take().await;
+                }
+            },
+        );
         store
     }
 }
@@ -273,6 +289,7 @@ impl<S: ScriptComponents> ScriptRuntime for PythonRuntime<S> {
         let mut store = self.store(work, (calls, signals), &clock);
         let tools: Vec<Tool> = work.tools.iter().map(tool).collect();
         let mut startup_micros = 0;
+        store.data().place.clone().take().await;
         let ran = match Script::instantiate_async(&mut store, &component, &linker).await {
             Ok(script) => {
                 startup_micros = micros(asked.elapsed());
@@ -282,6 +299,7 @@ impl<S: ScriptComponents> ScriptRuntime for PythonRuntime<S> {
         };
         let own_micros = micros(clock.spent());
         let host = store.into_data();
+        host.place.leave();
         let ended = ended_as(ran, &host);
         if ended == ScriptEnded::Stopped(ScriptStop::Waiting) {
             self.keep(work).await?;

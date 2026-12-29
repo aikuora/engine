@@ -114,7 +114,12 @@ impl<S: ComponentSource> ComponentRuntime<S> {
         let mut store = Store::new(&self.engine, host);
         store.limiter(|host| &mut host.limits);
         let deadline = Instant::now() + self.time_limit();
-        super::engine::cut(&mut store, move || Instant::now() < deadline);
+        // A future that wakes itself would not reach the scheduler.
+        super::engine::cut(
+            &mut store,
+            move || Instant::now() < deadline,
+            tokio::task::yield_now,
+        );
         store
     }
 }

@@ -26,12 +26,18 @@ pub fn ticking() -> Result<Engine, wasmtime::Error> {
 }
 
 /// Interrupts what runs in `store` at the first tick at which it is not `within` its time; before,
-/// each tick yields to tokio's scheduler, which a future that wakes itself would not reach.
-pub fn cut<T>(store: &mut Store<T>, within: impl Fn() -> bool + Send + Sync + 'static) {
+/// at each tick it goes on once the future `pause` gives ends, which reaches tokio's scheduler.
+pub fn cut<T, P>(
+    store: &mut Store<T>,
+    within: impl Fn() -> bool + Send + Sync + 'static,
+    pause: impl Fn() -> P + Send + Sync + 'static,
+) where
+    P: Future<Output = ()> + Send + 'static,
+{
     store.set_epoch_deadline(1);
     store.epoch_deadline_callback(move |_| {
         Ok(if within() {
-            UpdateDeadline::YieldCustom(1, Box::pin(tokio::task::yield_now()))
+            UpdateDeadline::YieldCustom(1, Box::pin(pause()))
         } else {
             UpdateDeadline::Interrupt
         })
