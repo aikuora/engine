@@ -33,6 +33,9 @@ async fn it_reaches_no_connection() {
         "socket",
         &[
             "socket.socket()",
+            "socket.socket(type=socket.SOCK_DGRAM).sendto(b'x', ('1.1.1.1', 53))",
+            "socket.create_connection(('postgres', 5432), 1)",
+            "socket.getaddrinfo('', 443)",
             "socket.create_connection(('127.0.0.1', 80), 1)",
             "socket.create_connection(('169.254.169.254', 80), 1)",
             "socket.getaddrinfo('example.com', 443)",
@@ -50,7 +53,7 @@ async fn it_reaches_no_connection() {
 
 #[tokio::test]
 async fn it_reaches_no_file() {
-    refused(
+    let refused = refused(
         "os, io, pathlib",
         &[
             "open('/etc/passwd').read()",
@@ -63,11 +66,13 @@ async fn it_reaches_no_file() {
         ],
     )
     .await;
+    // Python has none of it and never asks the system.
+    assert_eq!(refused, [""; 0]);
 }
 
 #[tokio::test]
 async fn it_reaches_no_variable_program_or_native_code() {
-    refused(
+    let refused = refused(
         "os, sys",
         &[
             "os.environ['PATH']",
@@ -80,6 +85,8 @@ async fn it_reaches_no_variable_program_or_native_code() {
         ],
     )
     .await;
+    // Python has none of it and never asks the system.
+    assert_eq!(refused, [""; 0]);
     let runtime = runtime(SCRIPT_LIMITS).await;
     let seen = "import os, sys\n[dict(os.environ), sys.argv[1:]]";
     let ended = ran(&runtime, seen).await.ended;

@@ -84,16 +84,19 @@ impl WorkSource for ConductorWork {
             "/internal/v1/projects/{}/runs/{run_id}/result",
             self.project_id
         );
-        let result = protocol::RunResult {
-            outcome: finished.outcome.as_str().to_owned(),
-            output: finished.output,
-            startup_micros: finished.startup_micros,
-            run_micros: finished.run_micros,
-            refused: finished.refused,
-        };
-        crate::conductor::store(&self.client, &path, &result)
+        crate::conductor::store(&self.client, &path, &result_to_wire(finished))
             .await
             .map_err(PortError)
+    }
+}
+
+fn result_to_wire(finished: Finished) -> protocol::RunResult {
+    protocol::RunResult {
+        outcome: finished.outcome.as_str().to_owned(),
+        output: finished.output,
+        startup_micros: finished.startup_micros,
+        run_micros: finished.run_micros,
+        refused: finished.refused,
     }
 }
 
@@ -281,6 +284,13 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn a_result_tells_conductor_what_a_script_asked_the_system_for() {
+        let mut finished = Finished::failed("stopped", 0);
+        finished.refused = vec!["wasi:sockets/tcp".to_owned()];
+        assert_eq!(result_to_wire(finished).refused, ["wasi:sockets/tcp"]);
+    }
 
     fn script_work(seed: &str) -> protocol::Work {
         serde_json::from_value(json!({

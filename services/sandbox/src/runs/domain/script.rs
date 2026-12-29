@@ -229,6 +229,25 @@ mod tests {
     }
 
     #[test]
+    fn what_it_asked_the_system_for_is_reported_however_it_ends() {
+        let refused = vec!["wasi:sockets/tcp".to_owned()];
+        for ended in [
+            ScriptEnded::Returned("1".to_owned()),
+            ScriptEnded::Stopped(ScriptStop::Waiting),
+            ScriptEnded::Stopped(ScriptStop::Time),
+        ] {
+            let ended = Finished::of_script(ScriptRun {
+                ended,
+                printed: String::new(),
+                refused: refused.clone(),
+                startup_micros: 1,
+                own_micros: 2,
+            });
+            assert_eq!(ended.refused, refused);
+        }
+    }
+
+    #[test]
     fn a_failure_says_its_line_and_what_was_printed_before_it() {
         let ended = run(ScriptEnded::Failed {
             message: "NameError: name 'x' is not defined".to_owned(),
