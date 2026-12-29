@@ -25,6 +25,13 @@ fn each_route_names_the_caller_it_answers() {
             Some(Expected::Project("p")),
         ),
         ("/internal/v1/projects/p/work", Some(Expected::Project("p"))),
+        ("/internal/v1/projects/p", Some(Expected::Project("p"))),
+        ("/internal/v1/projects/p/attempts", Some(Expected::Sandbox)),
+        (
+            "/internal/v1/projects/p/attempts/1",
+            Some(Expected::Project("p")),
+        ),
+        ("/internal/v1/projects//attempts", None),
         ("/internal/v1/records", Some(Expected::Egress)),
         ("/internal/v1/records/42/outcome", Some(Expected::Egress)),
         ("/internal/v1/model-calls", Some(Expected::Egress)),

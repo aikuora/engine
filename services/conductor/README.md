@@ -40,9 +40,10 @@ OIDC providers and the model providers, with the key of its pair with `egress`, 
 tests' fakes listen), reached with `link`'s internal client trusting only the installation's
 authority, whose certificate is in the file `AIKUORA_CONDUCTOR_CA_FILE`; one client per unit is built
 at start and shared by every adapter that reaches it. Each internal route answers only its own
-caller, each known by the key of its pair with conductor: the list of projects with work only
-`sandbox`'s main process, with `sandbox`'s key, from the file `AIKUORA_CONDUCTOR_SANDBOX_KEY_FILE`;
-each project's routes only that project's process, with the project's own key; and the record
+caller, each known by the key of its pair with conductor: the list of projects with work, and the
+route that records what the walls around a project's process refused, only `sandbox`'s main process,
+with `sandbox`'s key, from the file `AIKUORA_CONDUCTOR_SANDBOX_KEY_FILE`; each project's other routes
+only that project's process, with the project's own key; and the record
 routes only `egress`, with the key from the file `AIKUORA_CONDUCTOR_RECORD_KEY_FILE`.
 `AIKUORA_CONDUCTOR_PUBLIC_URL` is the platform's origin as a browser reaches it, https,
 or http only on `localhost`, `127.0.0.1` or `[::1]`, since a browser keeps `__Host-` cookies only
@@ -327,7 +328,12 @@ no I/O to port and only `domain` and `adapters`, and its `mod.rs` is its public 
   by the review setting, approving a version's changes (`changes.refused`, with the version) or
   turning it on (`review.refused`), names the person and why, up to 5 per person an hour (`REFUSALS_MAX`): the count and the entry are one transaction that
   holds that person's refusals alone, and past the cap the refused request gets the same answer and
-  leaves no entry, so no answer says the cap was reached. A refusal of an end user's route is
+  leaves no entry, so no answer says the cap was reached. What the walls around a project's process
+  refused, as `sandbox`'s main process reports it, is an entry per kind of attempt
+  (`attempt.refused`): it names what was tried as its outcome, a connection by its kind and never its
+  address or a call to Linux by its name, and how many times as its content, and no run nor person,
+  since that process runs several runs at once. A report is recorded whole or not at all, and one
+  whose answer was lost is sent and recorded again. A refusal of an end user's route is
   counted and written in a transaction that first checks their platform token still counts; once
   it does not, nothing is recorded and the request gets the token's `401`. A run that acts for no one, made before
   runs named their person, keeps no `external_call.refused` entry. A call is recorded
@@ -770,7 +776,8 @@ the [events API](../../contracts/external/events.openapi.json) (the event feed, 
 credential, its event's `data` the one published schema closed to fields it does not name), on
 the same listener, the [project format](../../contracts/external/project.schema.json), the
 [work](../../contracts/internal/work.openapi.json) API, its list of projects with work with
-`sandbox`'s key (`sandbox`) and each project's routes with that project's own key (`project`), the
+`sandbox`'s key (`sandbox`), as is the report of what a project's walls refused, and each project's
+other routes with that project's own key (`project`), the
 [record before sending](../../contracts/internal/record.openapi.json) API with `egress`'s key
 (`egress`), each route answering `401` and `403` as `callers` does, and the
 [request](../../contracts/internal/signed-request.openapi.json) for each exact call of a run, naming
@@ -1074,7 +1081,8 @@ and `the_usage_the_operation_api_answers_matches_the_record_with_no_difference_i
 `src/metering/tests.rs`, where
 `each_attempt_of_a_run_leaves_exactly_one_entry_even_after_a_replay_in_postgres` defends action
 record attack 5 for a run's attempts. Code isolation, whose list is `security/code-isolation.md`: a
-component is kept only for its own project's building version and answered only for its own
+project's process can forge no attempt its walls refused
+(`a_project_s_own_key_records_no_attempt_in_postgres` in `src/record/tests/walls.rs`), a component is kept only for its own project's building version and answered only for its own
 project's active one (`a_component_sent_once_its_version_no_longer_builds_is_refused_in_postgres`
 and `a_component_is_kept_and_answered_only_in_its_versions_own_project_in_postgres` in
 `src/deploys/tests/components.rs`), a result naming another component's SHA-256 leaves its version

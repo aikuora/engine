@@ -101,10 +101,12 @@ pub enum EntryKind {
     ChangesRefused,
     /// A project admin's change of the review setting was refused.
     ReviewRefused,
+    /// The walls around the project's process refused what its code tried.
+    AttemptRefused,
 }
 
 /// Each kind of entry, with the name the record keeps it by.
-const NAMES: [(EntryKind, &str); 37] = [
+const NAMES: [(EntryKind, &str); 38] = [
     (EntryKind::ApprovalApproved, "approval.approved"),
     (EntryKind::ApprovalRejected, "approval.rejected"),
     (EntryKind::ApprovalExpired, "approval.expired"),
@@ -145,6 +147,7 @@ const NAMES: [(EntryKind, &str); 37] = [
     (EntryKind::ChangesReviewed, "changes.reviewed"),
     (EntryKind::ChangesRefused, "changes.refused"),
     (EntryKind::ReviewRefused, "review.refused"),
+    (EntryKind::AttemptRefused, "attempt.refused"),
 ];
 
 impl EntryKind {

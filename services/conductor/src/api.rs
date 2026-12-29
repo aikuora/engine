@@ -84,7 +84,7 @@ struct Callers(&'static [(&'static str, &'static str)]);
 const WORKERS: Callers = Callers(&[
     (
         "project",
-        "A project's own key, the HMAC-SHA256 of its id under `sandbox`'s key, in unpadded base64url, which only that project's process holds and only that project's routes take.",
+        "A project's own key, the HMAC-SHA256 of its id under `sandbox`'s key, in unpadded base64url, which only that project's process holds and only that project's routes take, all but the one for its refused attempts.",
     ),
     (
         "sandbox",
@@ -167,8 +167,8 @@ struct GovernanceDocument;
 #[openapi(
     info(
         title = "Work",
-        version = "0.6.2",
-        description = "sandbox asks conductor which projects have work, then for a project's next run or build, asks before each call a run makes whether it may leave and with which request, signed by conductor, which sandbox carries to egress as it is, and returns how each run and build ended. A build sends the component it compiled, then its result, which names that component's SHA-256; a run names its version and that SHA-256, and sandbox reads the version's component when it has not kept it compiled. Only sandbox's main process, with its key, reads which projects have work, and each project's routes answer only that project's process, with the project's own key."
+        version = "0.7.0",
+        description = "sandbox asks conductor which projects have work, then for a project's next run or build, asks before each call a run makes whether it may leave and with which request, signed by conductor, which sandbox carries to egress as it is, and returns how each run and build ended. A build sends the component it compiled, then its result, which names that component's SHA-256; a run names its version and that SHA-256, and sandbox reads the version's component when it has not kept it compiled. sandbox also reports what the walls around a project's process refused, which conductor records. Only sandbox's main process, with its key, reads which projects have work and reports those refusals, and each project's other routes answer only that project's process, with the project's own key."
     ),
     modifiers(&WORKERS)
 )]
@@ -228,6 +228,7 @@ pub fn work() -> OpenApiRouter<Platform> {
     OpenApiRouter::with_openapi(WorkDocument::openapi())
         .merge(runs::internal_router())
         .merge(deploys::internal_router())
+        .merge(record::attempts_router())
 }
 
 /// The record-before-sending API, for `egress`: `contracts/internal/record.openapi.json`.
