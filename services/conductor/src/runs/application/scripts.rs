@@ -9,8 +9,8 @@ use crate::governance::{DecideError, ToolName};
 use crate::ids::{AgentSessionId, PersonId, ProjectId, RunId, VersionId};
 
 use super::super::domain::{
-    AskedTool, Ended, HeldScript, NewScript, RUN_SCRIPT, RunState, SCRIPT_ENDED, ScriptCall,
-    ToolAnswer, ToolRefusal,
+    AskedTool, HeldScript, NewScript, RUN_SCRIPT, RunState, SCRIPT_ENDED, ScriptCall, ToolAnswer,
+    ToolRefusal, script_after_wait,
 };
 use super::super::ports::{Governor, NewRun, RunRecorder, ScriptStore, Sessions};
 use super::Accepted;
@@ -39,6 +39,7 @@ pub async fn request_session_script(
         version: None,
         session: Some(step),
         parent: None,
+        group: None,
     };
     let run = store.create(&mut work, project, new).await?;
     store
@@ -97,12 +98,15 @@ async fn answer_new(
     (held, asked, decided): NewCall<'_>,
 ) -> Result<ToolAnswer, StoreError> {
     store.note_call(&mut work, run, asked.sequence).await?;
-    let started = start(store, &mut work, (project, run), (held, asked, decided)).await?;
+    let new = (held, asked, decided);
+    let started = start(store, &mut work, (project, run), new, None).await?;
     let Err(refusal) = started else {
         work.commit().await?;
         return Ok(ToolAnswer::Going);
     };
-    store.keep_refusal(&mut work, run, (asked, refusal)).await?;
+    store
+        .keep_refusal(&mut work, run, (asked, refusal, None))
+        .await?;
     work.commit().await?;
     let refused = (&held.person, Some(run));
     recorder
@@ -112,12 +116,13 @@ async fn answer_new(
 }
 
 /// Queues, as part of `work`, the run of the tool `asked` for the script `held`, under the version
-/// `decided`, or why it is refused.
-async fn start(
+/// `decided`, as one of the `group` that starts at a place, if it is of one, or why it is refused.
+pub(super) async fn start(
     store: &impl ScriptStore,
     work: &mut Work,
     (project, run): (&ProjectId, &RunId),
     (held, asked, decided): NewCall<'_>,
+    group: Option<u32>,
 ) -> Result<Result<(), ToolRefusal>, StoreError> {
     let (version, tool, input) = match (decided, held.offered(asked)) {
         (Ok(version), Ok((tool, input))) => (version, tool, input),
@@ -130,6 +135,7 @@ async fn start(
         version: version.as_ref(),
         session: None,
         parent: Some((run, asked.sequence)),
+        group,
     };
     store.create(work, project, new).await?;
     Ok(Ok(()))
@@ -137,7 +143,7 @@ async fn start(
 
 /// A call asked for the first time: its script, the call, and the version it runs under or why it is
 /// refused.
-type NewCall<'a> = (
+pub(super) type NewCall<'a> = (
     &'a HeldScript,
     &'a AskedTool<'a>,
     Result<Option<VersionId>, ToolRefusal>,
@@ -189,7 +195,7 @@ async fn noted(
 
 /// The version `asked` runs under, once its tool is one `held` was offered and its Grants apply, or
 /// why it is refused.
-async fn decide(
+pub(super) async fn decide(
     governor: &impl Governor,
     project: &ProjectId,
     (held, asked): (&HeldScript, &AskedTool<'_>),
@@ -259,30 +265,35 @@ pub(super) async fn close(
         .collect())
 }
 
-/// Moves, as part of `work`, the script `script` that waits for the run `ended`: it is queued again,
-/// or ends as that run did when it was not approved, its session told; whether it ended. One still
+/// Moves, as part of `work` that holds the group of a run of `script` that just ended, that script,
+/// once it waits for it: it is queued again when every run of the call ended, or ends as the first of
+/// them that was not approved, its session told; each run that ended now, the script first. One still
 /// running asks for itself.
 pub(super) async fn goes_on(
     (store, sessions): (&impl ScriptStore, &dyn Sessions),
     work: &mut Work,
     project: &ProjectId,
-    (script, ended): (&RunId, &Ended),
-) -> Result<bool, StoreError> {
-    let Some(output) = ended.state.unapproved() else {
-        let queued = (RunState::Waiting, RunState::Queued);
-        store.transition(work, script, queued, 0).await?;
-        return Ok(false);
+    script: &RunId,
+) -> Result<Vec<(RunId, RunState)>, StoreError> {
+    let waited = store.waited(work, script).await?.unwrap_or_default();
+    let to = script_after_wait(&waited);
+    let moved = (RunState::Waiting, to);
+    let Some(output) = to.unapproved() else {
+        if to == RunState::Queued {
+            store.transition(work, script, moved, 0).await?;
+        }
+        return Ok(Vec::new());
     };
-    let moved = (RunState::Waiting, ended.state);
     let stopped = store
         .end(work, (project, script), moved, (output, 0))
         .await?;
     let Some(stopped) = stopped else {
-        return Ok(false);
+        return Ok(Vec::new());
     };
     if let Some((session, step)) = &stopped.session {
         sessions.run_ended(work, project, (session, step)).await?;
     }
-    close(store, work, project, script).await?;
-    Ok(true)
+    let mut ended = vec![(script.clone(), to)];
+    ended.extend(close(store, work, project, script).await?);
+    Ok(ended)
 }

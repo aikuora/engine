@@ -55,12 +55,13 @@ pub trait ScriptStore: RunStore {
         sequence: u32,
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
 
-    /// Keeps that the script `run` was refused its call `asked`.
+    /// Keeps that the script `run` was refused its call `asked`, one of the group that starts at a
+    /// place, if it is of one.
     fn keep_refusal(
         &self,
         work: &mut Work,
         run: &RunId,
-        refused: (&AskedTool<'_>, ToolRefusal),
+        refused: (&AskedTool<'_>, ToolRefusal, Option<u32>),
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
 
     /// Holds `run`'s row until `work` ends, if it is a script that runs: its attempt so far.
@@ -70,13 +71,13 @@ pub trait ScriptStore: RunStore {
         run: &RunId,
     ) -> impl Future<Output = Result<Option<ScriptAttempt>, StoreError>> + Send;
 
-    /// Whether `run` is a script, and where the run its last call started stands, whose row is held
-    /// until `work` ends.
-    fn hold_waited(
+    /// Where each run the last call of the script `run` started stands, read as part of `work`, which
+    /// holds them; `None` when `run` is no script.
+    fn waited(
         &self,
         work: &mut Work,
         run: &RunId,
-    ) -> impl Future<Output = Result<Option<Option<RunState>>, StoreError>> + Send;
+    ) -> impl Future<Output = Result<Option<Vec<RunState>>, StoreError>> + Send;
 
     /// Fails each run the script `run` started that is still queued or waits, with `reason` as its
     /// output.

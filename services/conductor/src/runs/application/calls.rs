@@ -9,7 +9,7 @@ use super::super::domain::{
     CallFacts, FactsError, Held, Next, Refusal, Step, StepDecision, StepState, Steps, canonical,
     exact_effect, next,
 };
-use super::super::ports::{CallChecks, Governor, NewStep, RunStore, Sessions};
+use super::super::ports::{CallChecks, Governor, NewStep, RunGroups, RunStore, Sessions};
 
 /// A call a run asks for: its sequence within the run, the endpoint as `<connector>.<endpoint>`,
 /// and the body it would send.
@@ -59,6 +59,27 @@ pub enum AskError {
 /// records it: one a revocation caused with the revocation, any other with the person the run acts
 /// for, within the record's cap. The record checks a call it may send again before it leaves.
 pub async fn ask_call(
+    ports: Deciders<'_, impl RunGroups, impl CallChecks, impl Governor>,
+    (project, run): (&ProjectId, &RunId),
+    asked: Asked<'_>,
+) -> Result<Decided, AskError> {
+    let decided = decide_call(ports, (project, run), asked).await;
+    let refused = match &decided {
+        Ok(Decided::Refused(refusal)) => !matches!(
+            refusal,
+            Refusal::NotRunning | Refusal::Diverged | Refusal::Uncertain
+        ),
+        Err(AskError::Facts(_)) => true,
+        _ => false,
+    };
+    if refused {
+        ports.0.note_refused(project, run).await?;
+    }
+    decided
+}
+
+/// `ask_call`, before the run is noted to have been refused.
+async fn decide_call(
     ports: Deciders<'_, impl RunStore, impl CallChecks, impl Governor>,
     (project, run): (&ProjectId, &RunId),
     asked: Asked<'_>,

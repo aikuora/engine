@@ -246,6 +246,7 @@ last expression, as JSON, is what it returns.
 | What it may reach | What it gets |
 |---|---|
 | The agent's tools | A Python function each. Every call is numbered and asked of `conductor`, which runs the tool as a run of its own, with its Grant, its approval and its record |
+| `together(tool, inputs)` | One of those tools called with many inputs at once. It gives back, in order, an object for each input: `input`, `state`, `output` and `error` |
 | Python's standard library | The modules `runner.py` imports, and every time zone; no other can be imported |
 | The clock | The script's saved moment, always the same; `time.sleep` raises an error |
 | Random numbers | SHA-256 over its saved seed and a counter |
@@ -259,7 +260,9 @@ An attempt ends at any of these limits, even if the script catches every error:
 | Its own time, without its waits for tools | 60 seconds |
 | Memory | 256 MiB |
 | What it returns and prints together, as JSON | 32 KiB |
-| Tools it calls | 200 |
+| Tools it calls | 200; each input of a `together` is one |
+| The inputs of one `together`, as JSON | 512 KiB together, 64 KiB each |
+| What one `together` gives back | 8 MiB; past that, an input keeps its state and its output is left out |
 | What it hands `sandbox` in one call | 1 MiB; a tool's name is cut at 256 characters |
 
 An integer that needs over 64 bits is returned as text, with every digit.
@@ -275,7 +278,7 @@ for a tool holds no turn; one waiting for its turn spends its own time.
 A project's process holds up to 8 scripts at once, apart from its tools' two bounds, so scripts that
 wait for a tool never take the place the tool needs. Together they may hold 2 GiB beside the tools'
 budget. A script whose tool's run goes on asks again as soon as a run of its process ends, or after a
-second; one whose tool has no end after 5 minutes, or whose call `conductor` will not take, fails.
+second; one whose tool has no end after 5 minutes, or 5 minutes for each input of a `together`, or whose call `conductor` will not take, fails.
 
 **supervisor** owns nothing persistent: each round it asks which projects have work, forgets the
 processes that exited, and starts one for each project with work whose process is not running,

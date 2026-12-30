@@ -6,12 +6,12 @@ use crate::database::StoreError;
 use crate::ids::ProjectId;
 
 use super::super::domain::{LOST, Outcome};
-use super::super::ports::{Finish, Governor, HeldRuns, RunRecorder, ScriptStore, Sessions};
+use super::super::ports::{Finish, Governor, HeldRuns, RunGroups, RunRecorder, Sessions};
 use super::attempts::{FinishError, finish_run};
 
 /// Queues again each run of `project` nobody holds, and fails one lost too often, telling what
 /// started it: how many were taken back.
-pub async fn take_back_runs<S: ScriptStore + HeldRuns>(
+pub async fn take_back_runs<S: RunGroups + HeldRuns>(
     (store, sessions, governor): (&S, &dyn Sessions, &impl Governor),
     recorder: &impl RunRecorder,
     project: &ProjectId,

@@ -59,6 +59,8 @@ SCRIPT = "<script>"
 # The most characters of one text the host is given: over every limit it checks, so what is cut is
 # refused all the same, and under what it takes from a component in one call.
 LONGEST = 128 * 1024
+# The most characters the inputs of one `together` hold, all of them as JSON.
+TOGETHER = 512 * 1024
 
 
 def keep_time_zones():
@@ -175,6 +177,42 @@ def function_of(tool):
     return call
 
 
+@dataclasses.dataclass(frozen=True)
+class Outcome:
+    """How a tool went with one input of `together`."""
+
+    input: object
+    state: str
+    output: object = None
+    error: str | None = None
+
+
+def together_of(functions):
+    """`together`, which calls one of `functions`, each with its tool's name, with many inputs."""
+
+    def together(tool, inputs):
+        """Calls `tool` with each of `inputs`, and gives an `Outcome` for each, in their order."""
+        name = functions.get(tool) if callable(tool) else None
+        if name is None:
+            raise TypeError("together() takes one of your tools, and then a list of its inputs")
+        inputs = list(inputs)
+        texts = [as_json(each)[:LONGEST] for each in inputs]
+        if sum(map(len, texts)) > TOGETHER:
+            raise ToolError(f"{name}: its inputs together are over 512 KiB")
+        try:
+            ended = json.loads(host.together(name, texts))
+        except Err as refused:
+            raise ToolError(refused.value) from None
+        return [outcome_of(given, each) for given, each in zip(inputs, ended, strict=True)]
+
+    return together
+
+
+def outcome_of(given, ended):
+    output = ended.get("output")
+    return Outcome(given, ended["state"], None if output is None else json.loads(output), ended.get("error"))
+
+
 def value_of(text, names):
     """Runs `text` and gives its last expression's value, or `None` when it ends in a statement."""
     tree = ast.parse(text, SCRIPT)
@@ -197,7 +235,9 @@ class Script(wit.WorldExports):
     def run(self, tools, text):
         sys.stdout = sys.stderr = Printed()
         names = {"__name__": "__main__", "ToolError": ToolError}
-        names |= {tool.name: function_of(tool) for tool in tools}
+        functions = {tool.name: function_of(tool) for tool in tools}
+        names["together"] = together_of({function: name for name, function in functions.items()})
+        names |= functions
         try:
             return as_result(value_of(text, names))
         except BaseException as error:

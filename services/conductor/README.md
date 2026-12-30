@@ -837,8 +837,31 @@ function of the system it asked for and was refused is an `attempt.refused` entr
 name. The project's own process reports those names, so code that escaped could forge one or keep one
 back; the walls' report comes from outside it.
 
-A transaction that moves both a tool's run and its script holds the tool's run first, then the
-script's, then the session, then the script's component, and the record's chain last.
+A transaction that moves both a tool's run and its script holds the tool's run first, with every run of
+its group, then the script's, then the session, then the script's component, and the record's chain last.
+
+### One tool with many inputs
+
+A script calls `together(tool, inputs)` to use one tool with many inputs at once. The inputs of one call
+are a group, and this happens with it:
+
+1. `sandbox` asks once, on the route `script-calls/together`, with all the inputs.
+2. Each input takes the next of the script's 200 places and becomes a run of its own. All of them are
+   saved in one transaction, or none is.
+3. The runs go on by themselves. One that ends or waits holds the rows of its whole group first, so of two
+   that end at once the second sees the first.
+4. The script goes on once every run of the group ended. A run that failed stops no other.
+5. It is told how each input ended, in the order it gave them.
+
+| State | What happened with the input |
+|---|---|
+| `done` | The tool returned |
+| `refused` | The engine refused it, or a call of it, so that call was not sent |
+| `failed` | The tool failed |
+| `uncertain` | Its call was sent, and no answer is known |
+| `diverged` | Run again, it asked for something else than the first time |
+
+The state comes from what `conductor` saved of the run, never from what the tool said.
 
 ## Contracts
 

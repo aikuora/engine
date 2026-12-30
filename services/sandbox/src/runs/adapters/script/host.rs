@@ -7,10 +7,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use protocol::SCRIPT_INPUT_MAX_BYTES;
+use protocol::{SCRIPT_INPUT_MAX_BYTES, TOGETHER_INPUTS_MAX_BYTES};
 use tokio::time::Instant;
 
-use super::super::super::domain::{AskedTool, REFUSED_MAX, ScriptLimits, ScriptStop, ToolDecision};
+use super::super::super::domain::{
+    AskedTogether, AskedTool, REFUSED_MAX, ScriptLimits, ScriptStop, ToolDecision,
+};
 use super::super::super::ports::{NotAsked, ScriptCalls, Signals};
 use super::super::limits::Bounded;
 use super::system::{System, Systems};
@@ -63,12 +65,15 @@ impl<C: ScriptCalls> ScriptHost<C> {
         wasmtime::Error::msg("the script's attempt stopped")
     }
 
-    /// How the run of `asked` ended, asked of `conductor` until it did.
-    async fn answered(&self, asked: &AskedTool) -> ToolDecision {
+    /// How what `ask` asks `conductor` ended, asked until it did, for at most `most`.
+    async fn answered<F>(&self, ask: impl Fn() -> F, most: Duration) -> ToolDecision
+    where
+        F: Future<Output = Result<ToolDecision, NotAsked>>,
+    {
         let began = Instant::now();
-        while began.elapsed() < TOOL_WAIT_MAX {
+        while began.elapsed() < most {
             let ended = self.signals.ended();
-            match self.calls.ask(&self.run_id, asked).await {
+            match ask().await {
                 Ok(ToolDecision::Going) => self.signals.queue(),
                 // `conductor` could not be asked: asking again is safe, since it runs each once.
                 Err(NotAsked::Unreached) => {}
@@ -79,6 +84,37 @@ impl<C: ScriptCalls> ScriptHost<C> {
         }
         ToolDecision::Going
     }
+
+    /// What the script gets for the next `count` of its calls, asked of `conductor` with `ask`, or the
+    /// trap that ends its attempt. Its turn to compute is another's meanwhile.
+    async fn called<F>(
+        &mut self,
+        count: u32,
+        ask: impl Fn() -> F,
+    ) -> wasmtime::Result<Result<String, String>>
+    where
+        F: Future<Output = Result<ToolDecision, NotAsked>>,
+    {
+        self.made += count;
+        let began = Instant::now();
+        self.place.leave();
+        let decided = self.answered(ask, TOOL_WAIT_MAX * count).await;
+        let waited = u64::try_from(began.elapsed().as_micros()).unwrap_or(u64::MAX);
+        self.waited.fetch_add(waited, Ordering::Relaxed);
+        self.place.take().await;
+        match decided {
+            ToolDecision::Returned(output) => Ok(Ok(output)),
+            ToolDecision::Failed(reason) => Ok(Err(reason)),
+            ToolDecision::Wait => Err(self.stop(ScriptStop::Waiting)),
+            ToolDecision::Diverged => Err(self.stop(ScriptStop::Diverged)),
+            ToolDecision::Going => Err(self.stop(ScriptStop::Lost)),
+        }
+    }
+}
+
+/// `tool` as far as it is asked for.
+fn cut(tool: &str) -> String {
+    tool.chars().take(TOOL_NAME_MAX_CHARS).collect()
 }
 
 impl<C: ScriptCalls> Host for ScriptHost<C> {
@@ -90,30 +126,45 @@ impl<C: ScriptCalls> Host for ScriptHost<C> {
         if self.made >= self.limits.calls {
             return Err(self.stop(ScriptStop::Calls));
         }
-        let tool: String = tool.chars().take(TOOL_NAME_MAX_CHARS).collect();
+        let tool = cut(&tool);
         // Refused here, since `conductor` reads no body this large; it takes no number of a call.
         if input.len() > SCRIPT_INPUT_MAX_BYTES {
             return Ok(Err(format!("{tool}: its input is over 64 KiB")));
         }
-        self.made += 1;
         let asked = AskedTool {
-            sequence: self.made,
+            sequence: self.made + 1,
             tool,
             input,
         };
-        let began = Instant::now();
-        self.place.leave();
-        let decided = self.answered(&asked).await;
-        let waited = u64::try_from(began.elapsed().as_micros()).unwrap_or(u64::MAX);
-        self.waited.fetch_add(waited, Ordering::Relaxed);
-        self.place.take().await;
-        match decided {
-            ToolDecision::Returned(output) => Ok(Ok(output)),
-            ToolDecision::Failed(reason) => Ok(Err(reason)),
-            ToolDecision::Wait => Err(self.stop(ScriptStop::Waiting)),
-            ToolDecision::Diverged => Err(self.stop(ScriptStop::Diverged)),
-            ToolDecision::Going => Err(self.stop(ScriptStop::Lost)),
+        let (calls, run_id) = (self.calls.clone(), self.run_id.clone());
+        self.called(1, || calls.ask(&run_id, &asked)).await
+    }
+
+    async fn together(
+        &mut self,
+        tool: String,
+        inputs: Vec<String>,
+    ) -> wasmtime::Result<Result<String, String>> {
+        let count = u32::try_from(inputs.len()).unwrap_or(u32::MAX);
+        if count > self.limits.calls.saturating_sub(self.made) {
+            return Err(self.stop(ScriptStop::Calls));
         }
+        if count == 0 {
+            return Ok(Ok("[]".to_owned()));
+        }
+        let tool = cut(&tool);
+        // Refused here, since `conductor` reads no body this large; it takes no number of a call.
+        if inputs.iter().map(String::len).sum::<usize>() > TOGETHER_INPUTS_MAX_BYTES {
+            return Ok(Err(format!("{tool}: its inputs together are over 512 KiB")));
+        }
+        let asked = AskedTogether {
+            sequence: self.made + 1,
+            tool,
+            inputs,
+        };
+        let (calls, run_id) = (self.calls.clone(), self.run_id.clone());
+        self.called(count, || calls.ask_together(&run_id, &asked))
+            .await
     }
 
     fn print(&mut self, text: String) -> wasmtime::Result<()> {

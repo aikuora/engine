@@ -23,6 +23,20 @@ impl ScriptCalls for Always {
         *self.asked.lock().unwrap() = Some(asked.clone());
         ready(self.answer.clone())
     }
+
+    fn ask_together(
+        &self,
+        _: &str,
+        asked: &AskedTogether,
+    ) -> impl Future<Output = Result<ToolDecision, NotAsked>> + Send {
+        let first = AskedTool {
+            sequence: asked.sequence,
+            tool: asked.tool.clone(),
+            input: asked.inputs[0].clone(),
+        };
+        *self.asked.lock().unwrap() = Some(first);
+        ready(self.answer.clone())
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -42,7 +56,8 @@ async fn a_script_waiting_for_a_tool_asks_again_once_a_run_ends() {
         tool: "get_order".to_owned(),
         input: "{}".to_owned(),
     };
-    let mut waiting = Box::pin(host.answered(&asked));
+    let ask = || host.calls.ask("run", &asked);
+    let mut waiting = Box::pin(host.answered(ask, TOOL_WAIT_MAX));
     tokio::select! {
         biased;
         _ = &mut waiting => panic!("it ended"),
@@ -74,6 +89,37 @@ async fn a_name_longer_than_any_tool_s_is_cut_before_it_is_asked_for() {
     assert_eq!(asked.unwrap(), Err("no such tool".to_owned()));
     let sent = host.calls.asked.lock().unwrap().take().unwrap();
     assert_eq!(sent.tool, "\u{1}".repeat(TOOL_NAME_MAX_CHARS));
+}
+
+#[tokio::test]
+async fn each_input_of_a_together_takes_a_call_and_none_past_the_last_is_asked_for() {
+    let mut host = answering(Ok(ToolDecision::Returned("[]".to_owned())));
+    let inputs = |count: usize| vec!["{}".to_owned(); count];
+    let tool = || "tag_customer".to_owned();
+    host.together(tool(), inputs(150)).await.unwrap().unwrap();
+    assert_eq!(
+        host.together(tool(), inputs(0)).await.unwrap().unwrap(),
+        "[]"
+    );
+    assert_eq!(host.made, 150);
+    host.together(tool(), inputs(50)).await.unwrap().unwrap();
+    assert_eq!(
+        host.calls.asked.lock().unwrap().take().unwrap().sequence,
+        151
+    );
+    assert!(host.together(tool(), inputs(1)).await.is_err());
+    assert_eq!(host.stopped, Some(ScriptStop::Calls));
+    assert_eq!(*host.calls.asked.lock().unwrap(), None);
+}
+
+#[tokio::test]
+async fn inputs_over_their_limit_together_are_refused_and_take_no_call() {
+    let mut host = answering(Ok(ToolDecision::Returned("[]".to_owned())));
+    let half = "x".repeat(TOGETHER_INPUTS_MAX_BYTES / 2 + 1);
+    let asked = host.together("get_order".to_owned(), vec![half.clone(), half]);
+    let refused = "get_order: its inputs together are over 512 KiB";
+    assert_eq!(asked.await.unwrap(), Err(refused.to_owned()));
+    assert_eq!(host.made, 0);
 }
 
 fn host() -> ScriptHost<Always> {

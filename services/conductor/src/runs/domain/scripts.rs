@@ -197,13 +197,18 @@ impl KeptCall {
     }
 }
 
-/// Where a script whose attempt ended waiting for a run in this state goes: it waits until that run
-/// ends, then is queued again, or ends as the run did when it was not approved.
-pub fn script_after_wait(waited: RunState) -> RunState {
-    match waited {
-        RunState::Waiting | RunState::Queued | RunState::Running => RunState::Waiting,
-        RunState::Rejected | RunState::Expired => waited,
-        RunState::Succeeded | RunState::Failed | RunState::Diverged => RunState::Queued,
+/// Where a script whose attempt ended waiting for the runs of one call, in these states, goes: it ends
+/// as the first of them that was not approved; else it waits until every one ended, and then is queued
+/// again.
+pub fn script_after_wait(waited: &[RunState]) -> RunState {
+    let unapproved = |state: &&RunState| state.unapproved().is_some();
+    if let Some(ended) = waited.iter().find(unapproved) {
+        return *ended;
+    }
+    if waited.iter().all(|state| state.ended()) {
+        RunState::Queued
+    } else {
+        RunState::Waiting
     }
 }
 
@@ -315,14 +320,17 @@ mod tests {
     #[test]
     fn a_script_waits_for_its_run_goes_on_after_it_and_ends_with_a_no() {
         for (waited, goes) in [
-            (RunState::Waiting, RunState::Waiting),
-            (RunState::Running, RunState::Waiting),
-            (RunState::Rejected, RunState::Rejected),
-            (RunState::Expired, RunState::Expired),
-            (RunState::Succeeded, RunState::Queued),
-            (RunState::Failed, RunState::Queued),
+            (&[RunState::Waiting][..], RunState::Waiting),
+            (&[RunState::Running], RunState::Waiting),
+            (&[RunState::Rejected], RunState::Rejected),
+            (&[RunState::Expired], RunState::Expired),
+            (&[RunState::Succeeded], RunState::Queued),
+            (&[RunState::Failed], RunState::Queued),
+            (&[RunState::Succeeded, RunState::Queued], RunState::Waiting),
+            (&[RunState::Running, RunState::Rejected], RunState::Rejected),
+            (&[RunState::Failed, RunState::Diverged], RunState::Queued),
         ] {
-            assert_eq!(script_after_wait(waited), goes);
+            assert_eq!(script_after_wait(waited), goes, "{waited:?}");
         }
     }
 

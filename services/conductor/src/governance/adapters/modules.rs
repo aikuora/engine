@@ -15,10 +15,11 @@ use crate::record::{
     Answered, Change, EntryKind, Refused, record_act, record_answer, record_caller_refused,
     record_change, record_event_in, record_failed_runs, record_refused, settled,
 };
-use crate::runs::{RunState, allow_step, end_step, fail, hold_person};
+use crate::runs::{RunState, allow_step, end_step, fail, failed_of, hold_person};
 use crate::tenancy::{PgTenancy, project_admins};
 use crate::trees::{InterfaceTree, PgTrees, Shown, newest_tree, show_tree};
 
+use super::super::application::cancel_approvals;
 use super::super::domain::{ApprovalState, Newest, NotApproved, ReviewRefusal, Scope, ToolName};
 use super::super::ports::{
     Admins, Answer, ApprovalRecorder, ReviewRecorder, RunQueue, Trees, Versions,
@@ -54,8 +55,10 @@ impl RunQueue for Platform {
             NotApproved::Expired => RunState::Expired,
         };
         let stores = (&self.runs, self.sessions.as_ref());
-        for ended in end_step(stores, work, project, unapproved, state).await? {
-            let finished = (&ended, EntryKind::RunFinished);
+        let ended = end_step(stores, work, project, unapproved, state).await?;
+        cancel_approvals(&self.governance, work, &failed_of(&ended)).await?;
+        for (run, state) in &ended {
+            let finished = (run, EntryKind::RunFinished);
             record_event_in(&self.record, work, project, finished, Some(state.as_str())).await?;
         }
         Ok(())

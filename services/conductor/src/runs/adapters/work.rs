@@ -29,6 +29,7 @@ pub fn internal_router() -> OpenApiRouter<Platform> {
         .routes(routes!(result_handler))
         .merge(super::held_runs_routes::router())
         .merge(super::script_work::router())
+        .merge(super::together_routes::router())
 }
 
 /// Hands out one queued run, once, and marks it running, with its version and the SHA-256 of the

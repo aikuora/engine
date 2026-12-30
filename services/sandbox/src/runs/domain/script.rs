@@ -73,6 +73,15 @@ pub struct AskedTool {
     pub input: String,
 }
 
+/// A tool a script asks to call with many inputs at once: the place of the first among its calls, and
+/// each input, which takes a place of its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AskedTogether {
+    pub sequence: u32,
+    pub tool: String,
+    pub inputs: Vec<String>,
+}
+
 /// What `conductor` answers a tool a script asks to call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ToolDecision {

@@ -2,7 +2,7 @@
 //! the references between them and to tools, their counts and sizes, each refused naming what is
 //! wrong. Models have no count of their own: the manifest's size bounds them.
 
-use crate::runs::RUN_SCRIPT;
+use crate::runs::{RUN_SCRIPT, TOGETHER};
 
 use super::check::{at_most, name, shown, twice, unique};
 use super::components::check_shown;
@@ -149,6 +149,8 @@ fn check_tools(manifest: &Manifest, agent: &Agent) -> Result<(), String> {
 fn callable(agent: &Agent, offered: &str) -> Result<(), String> {
     let reserved = if offered == RUN_SCRIPT {
         "is the name its scripts run by"
+    } else if offered == TOGETHER {
+        "is what its scripts call a tool with many inputs by"
     } else if PYTHON_KEYWORDS.contains(&offered) {
         "is a word Python reserves"
     } else {

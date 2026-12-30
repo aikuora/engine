@@ -18,6 +18,12 @@ return only the result. For one simple call, call the tool itself.
 back the tool's output as Python data. A tool that fails raises `ToolError`.
 - The script's last expression is what it returns. What it prints reaches you too. Both together \
 hold at most 32 KiB.
+- `together(tool, inputs)` calls one tool with a list of inputs at once, as in \
+`together(add_note, [{'text': 'a'}, {'text': 'b'}])`. Use it whenever you write more than one thing, so the \
+person is asked once for all. It gives back, in order, an object for each input with `input`, `state`, \
+`output` and `error`, and raises nothing for one that failed. `state` is `done`, `taken_out` (the person \
+took it out), `refused`, `failed`, `uncertain` (it was sent and may have happened, so do not repeat it) or \
+`diverged`.
 - It has Python's `json`, `csv`, `datetime`, `decimal`, `collections`, `itertools`, `re`, \
 `statistics` and `math`, among others; import them as usual. It has no files, network, packages or \
 waits.

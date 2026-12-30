@@ -15,6 +15,7 @@ use super::{Agents, agents_platform, agents_platform_of, chooses, says};
 
 mod attacks;
 mod endings;
+mod together;
 
 /// The component of the engine that runs these scripts, and one of another build of it.
 const COMPONENT: &str = "\0asm the engine's component";

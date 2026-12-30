@@ -10,8 +10,8 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use protocol::{RequestClaims, is_sha256, is_uuid};
 pub use script::{
-    AskedTool, Moment, REFUSED_MAX, SCRIPT_LIMITS, SCRIPTS_AT_ONCE, Script, ScriptEnded,
-    ScriptLimits, ScriptRun, ScriptStop, ScriptTool, ToolDecision,
+    AskedTogether, AskedTool, Moment, REFUSED_MAX, SCRIPT_LIMITS, SCRIPTS_AT_ONCE, Script,
+    ScriptEnded, ScriptLimits, ScriptRun, ScriptStop, ScriptTool, ToolDecision,
 };
 use serde_json::{Map, Value};
 

@@ -8,13 +8,14 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use super::super::domain::{
-    Answer, Asked, AskedTool, Decision, Finished, Handed, Moment, Script, ScriptTool, ToolDecision,
-    Tools, Work,
+    Answer, Asked, AskedTogether, AskedTool, Decision, Finished, Handed, Moment, Script,
+    ScriptTool, ToolDecision, Tools, Work,
 };
 use super::super::ports::{
     CallRoute, ComponentSource, NotAsked, PortError, ScriptCalls, ScriptComponents, Unanswered,
     WorkSource,
 };
+use super::conductor_together::{ask_together, taking_outcomes};
 
 const HANDED_OUT: u16 = 200;
 const NOTHING_QUEUED: u16 = 204;
@@ -268,32 +269,37 @@ impl CallRoute for ConductorCalls {
 
 /// `conductor`'s route for the tools a script calls, the same API as the work's.
 #[derive(Clone)]
-pub struct ConductorScriptCalls(ConductorWork);
+pub struct ConductorScriptCalls {
+    work: ConductorWork,
+    together: Link,
+}
 
 impl ConductorScriptCalls {
     /// `conductor` through `client`, for the project `project_id`.
     pub fn new(client: Link, project_id: &str) -> Self {
-        Self(ConductorWork::new(client, project_id))
+        Self {
+            together: taking_outcomes(client.clone()),
+            work: ConductorWork::new(client, project_id),
+        }
+    }
+
+    fn path(&self, run_id: &str) -> String {
+        format!(
+            "/internal/v1/projects/{}/runs/{run_id}/script-calls",
+            self.work.project_id
+        )
     }
 }
 
 impl ScriptCalls for ConductorScriptCalls {
     async fn ask(&self, run_id: &str, asked: &AskedTool) -> Result<ToolDecision, NotAsked> {
-        let path = format!(
-            "/internal/v1/projects/{}/runs/{run_id}/script-calls",
-            self.0.project_id
-        );
         let body = protocol::AskedTool {
             sequence: asked.sequence,
             tool: asked.tool.clone(),
             input: asked.input.clone(),
         };
-        let answer = self.0.client.post_json(&path, &body).await;
-        let answer = answer.map_err(|_| NotAsked::Unreached)?;
-        if answer.status != DECIDED {
-            return Err(not_asked(answer.status));
-        }
-        let decided: protocol::ToolDecision = answer.json().map_err(|_| NotAsked::Refused)?;
+        let decided: protocol::ToolDecision =
+            tool_decided(&self.work.client, &self.path(run_id), &body).await?;
         match (decided.decision.as_str(), decided.output) {
             ("going", None) => Ok(ToolDecision::Going),
             ("wait", None) => Ok(ToolDecision::Wait),
@@ -303,6 +309,29 @@ impl ScriptCalls for ConductorScriptCalls {
             _ => Err(NotAsked::Refused),
         }
     }
+
+    async fn ask_together(
+        &self,
+        run_id: &str,
+        asked: &AskedTogether,
+    ) -> Result<ToolDecision, NotAsked> {
+        let path = format!("{}/together", self.path(run_id));
+        ask_together(&self.together, &path, asked).await
+    }
+}
+
+/// What `conductor`, through `client`, decided about the tools `body` asks for at `path`.
+pub(super) async fn tool_decided<B: Serialize + Sync, D: DeserializeOwned>(
+    client: &Link,
+    path: &str,
+    body: &B,
+) -> Result<D, NotAsked> {
+    let answer = client.post_json(path, body).await;
+    let answer = answer.map_err(|_| NotAsked::Unreached)?;
+    if answer.status != DECIDED {
+        return Err(not_asked(answer.status));
+    }
+    answer.json().map_err(|_| NotAsked::Refused)
 }
 
 /// What an answer of `status`, which decides nothing, says: a request that is wrong stays so.

@@ -4,6 +4,9 @@ package aikuora:script@0.1.0;
 interface host {
   /// Calls `tool` with `input`, a JSON object, and gives its output as JSON, or why it failed.
   call: func(tool: string, input: string) -> result<string, string>;
+  /// Calls `tool` with each of `inputs`, and gives how each ended as a JSON list, in their order, or
+  /// why none was called.
+  together: func(tool: string, inputs: list<string>) -> result<string, string>;
   print: func(text: string);
 }
 

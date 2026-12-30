@@ -4,13 +4,15 @@
 //! in `attempts`, how each attempt ends and the approval that lets a waiting step leave, and in
 //! `scripts`, an agent's script and the runs it starts.
 
+mod ask_together;
 mod attempts;
 mod calls;
 mod hold_runs;
 mod scripts;
 mod take_back_runs;
 
-pub use attempts::{FinishError, allow_step, end_step, finish_run, hold_person};
+pub use ask_together::ask_together;
+pub use attempts::{FinishError, allow_step, end_step, failed_of, finish_run, hold_person};
 pub use calls::{AskError, Asked, Decided, ask_call, mark_step, refuse_over_limits, step_of};
 pub use hold_runs::hold_runs;
 pub use scripts::{
@@ -138,6 +140,7 @@ async fn start(
         version: decided.version.as_ref(),
         session,
         parent: None,
+        group: None,
     };
     let run = store.create(work, project, new).await?;
     Ok(Accepted {
@@ -202,23 +205,21 @@ pub async fn hand_out_work(
     }))
 }
 
-/// Tells what started `ended`, its session or its script, if either did, as part of `work`: the
-/// script, when it ended with it.
+/// Tells what started `ended`, its session or its script, if either did, as part of `work`: each
+/// other run that ended with it, the script first.
 pub(super) async fn tell(
     (store, sessions): (&impl ScriptStore, &dyn Sessions),
     work: &mut Work,
     project: &ProjectId,
     ended: &Ended,
-) -> Result<Option<RunId>, StoreError> {
+) -> Result<Vec<(RunId, RunState)>, StoreError> {
     if let Some((session, step)) = &ended.session {
         sessions.run_ended(work, project, (session, step)).await?;
     }
     let Some(script) = &ended.parent else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
-    let moved = (script, ended);
-    let stopped = scripts::goes_on((store, sessions), work, project, moved).await?;
-    Ok(stopped.then(|| script.clone()))
+    scripts::goes_on((store, sessions), work, project, script).await
 }
 
 /// The tool call `run`, only to the person it acts for, read in a work that first checks
