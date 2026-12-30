@@ -36,7 +36,7 @@ flowchart LR
   http["http adapters: each route answers one caller"]
   callers["callers: admit_caller"]
   keys["keys: project_key, open"]
-  credentials["credentials: store_sealed, delete_sealed, open_credential"]
+  credentials["credentials: store_credential, delete_credential, open_credential"]
   postgres[("PostgreSQL: project_key, sealed_credential, spent_ticket, spent_request")]
   openbao["OpenBao Transit: aikuora-master"]
   http -- "the service key" --> callers
@@ -76,7 +76,7 @@ a key of another kind under the same name answers as none. A connector's purpose
 model key, nor `model` a connector's credential, even under one name. It opens each signed
 request once: `spent_request` keeps its project, its `jti` and when it expires, unique by project
 and `jti`, so a request used again, or one that found nothing, opens nothing. A `Credential` never
-prints its secret in a debug form. Interface: `router` and `PgSealed`.
+prints its secret in a debug form. Interface: `router` and `PostgresSealedStore`.
 
 ## Contracts
 
@@ -120,7 +120,7 @@ Storing a sealed credential, which `conductor` relays from a sealer that read th
 sequenceDiagram
   participant C as conductor
   participant H as credentials http adapter
-  participant A as store_sealed
+  participant A as store_credential
   participant K as keys
   participant B as OpenBao Transit
   participant D as PostgreSQL

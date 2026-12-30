@@ -7,8 +7,8 @@ use protocol::Purpose;
 use crate::database::testing::{OTHER_PROJECT, PROJECT, database, project};
 use crate::ids::ProjectId;
 
-use super::adapters::postgres::PgSealed;
-use super::domain::{Entry, Envelope, Spending};
+use super::adapters::PostgresSealedStore;
+use super::domain::{Entry, SealedCredential, Spending};
 use super::ports::{SealedStore, Spent, Stored};
 
 const KEY: &str = "00000000-0000-4000-8000-000000000001";
@@ -25,7 +25,12 @@ fn spending(n: u8, until: i64) -> Spending {
 }
 
 /// What a new request of id `n` finds of `entry` in `project`, spending it.
-async fn opened(store: &PgSealed, project: &ProjectId, entry: &Entry, n: u8) -> Option<Envelope> {
+async fn opened(
+    store: &PostgresSealedStore,
+    project: &ProjectId,
+    entry: &Entry,
+    n: u8,
+) -> Option<SealedCredential> {
     match store
         .spend(project, entry, &spending(n, NOW + 60), NOW)
         .await
@@ -35,8 +40,8 @@ async fn opened(store: &PgSealed, project: &ProjectId, entry: &Entry, n: u8) -> 
     }
 }
 
-fn envelope(ticket: &str) -> Envelope {
-    Envelope {
+fn sealed_credential(ticket: &str) -> SealedCredential {
+    SealedCredential {
         key: KEY.to_owned(),
         ticket: ticket.to_owned(),
         kind: None,
@@ -64,11 +69,11 @@ async fn with_key(admin: &sqlx::PgPool, project: &str) {
 async fn sealed_credentials_are_isolated_between_projects_in_postgres() {
     let database = database().await;
     with_key(&database.admin, PROJECT).await;
-    let store = PgSealed::new(database.app.clone());
+    let store = PostgresSealedStore::new(database.app.clone());
     let notes = Entry::new(Purpose::Connector, "notes").unwrap();
     let ticket = "9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c01";
     let kept = store
-        .keep(&project(PROJECT), &notes, &envelope(ticket))
+        .keep(&project(PROJECT), &notes, &sealed_credential(ticket))
         .await;
     assert_eq!(kept.unwrap(), Some(Stored::Created));
     let other = project(OTHER_PROJECT);
@@ -77,7 +82,7 @@ async fn sealed_credentials_are_isolated_between_projects_in_postgres() {
     assert!(!store.delete(&other, &notes).await.unwrap());
     assert_eq!(
         opened(&store, &project(PROJECT), &notes, 1).await,
-        Some(envelope(ticket)),
+        Some(sealed_credential(ticket)),
         "the other project spending the same id spends nothing of this one"
     );
     let written = sqlx::query(
@@ -96,7 +101,7 @@ async fn sealed_credentials_are_isolated_between_projects_in_postgres() {
 async fn spent_tickets_survive_a_deletion_in_postgres() {
     let database = database().await;
     with_key(&database.admin, PROJECT).await;
-    let store = PgSealed::new(database.app.clone());
+    let store = PostgresSealedStore::new(database.app.clone());
     let (project, notes) = (
         project(PROJECT),
         Entry::new(Purpose::Connector, "notes").unwrap(),
@@ -104,7 +109,7 @@ async fn spent_tickets_survive_a_deletion_in_postgres() {
     let ticket = "9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c02";
     assert_eq!(
         store
-            .keep(&project, &notes, &envelope(ticket))
+            .keep(&project, &notes, &sealed_credential(ticket))
             .await
             .unwrap(),
         Some(Stored::Created)
@@ -113,7 +118,7 @@ async fn spent_tickets_survive_a_deletion_in_postgres() {
     assert!(store.spent(&project, ticket).await.unwrap());
     assert_eq!(
         store
-            .keep(&project, &notes, &envelope(ticket))
+            .keep(&project, &notes, &sealed_credential(ticket))
             .await
             .unwrap(),
         None
@@ -125,17 +130,19 @@ async fn spent_tickets_survive_a_deletion_in_postgres() {
 async fn a_request_is_spent_once_and_forgotten_once_no_check_accepts_it_in_postgres() {
     let database = database().await;
     with_key(&database.admin, PROJECT).await;
-    let store = PgSealed::new(database.app.clone());
+    let store = PostgresSealedStore::new(database.app.clone());
     let (project, notes) = (
         project(PROJECT),
         Entry::new(Purpose::Connector, "notes").unwrap(),
     );
     let ticket = "9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c03";
-    let kept = store.keep(&project, &notes, &envelope(ticket)).await;
+    let kept = store
+        .keep(&project, &notes, &sealed_credential(ticket))
+        .await;
     assert_eq!(kept.unwrap(), Some(Stored::Created));
     assert_eq!(
         opened(&store, &project, &notes, 1).await,
-        Some(envelope(ticket))
+        Some(sealed_credential(ticket))
     );
     let (first, second, third) = (
         spending(1, NOW + 60),

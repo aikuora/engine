@@ -7,7 +7,7 @@ use super::super::ports::Hasher;
 
 /// Why a request is refused before vault does anything else.
 #[derive(Debug, thiserror::Error)]
-pub enum Refusal {
+pub enum AdmitCallerError {
     #[error("no known service key")]
     Anonymous,
     #[error("this route answers another caller")]
@@ -22,14 +22,14 @@ pub async fn admit_caller(
     callers: &Callers,
     presented: Option<&str>,
     expected: Caller,
-) -> Result<(), Refusal> {
-    let presented = presented.ok_or(Refusal::Anonymous)?;
+) -> Result<(), AdmitCallerError> {
+    let presented = presented.ok_or(AdmitCallerError::Anonymous)?;
     let caller = callers
         .identify(&hasher.hash(presented).await?)
-        .ok_or(Refusal::Anonymous)?;
+        .ok_or(AdmitCallerError::Anonymous)?;
     if caller == expected {
         Ok(())
     } else {
-        Err(Refusal::Other)
+        Err(AdmitCallerError::Other)
     }
 }

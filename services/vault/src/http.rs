@@ -9,7 +9,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::de::DeserializeOwned;
 
-use crate::callers::{Caller, Refusal, admit_caller};
+use crate::callers::{AdmitCallerError, Caller, admit_caller};
 use crate::vault::Vault;
 
 /// An error of the credential contract.
@@ -57,9 +57,11 @@ pub async fn admit(vault: &Vault, headers: &HeaderMap, expected: Caller) -> Resu
     admit_caller(&vault.hasher, &vault.callers, bearer(headers), expected)
         .await
         .map_err(|refusal| match refusal {
-            Refusal::Anonymous => error(StatusCode::UNAUTHORIZED, "no known service key"),
-            Refusal::Other => error(StatusCode::FORBIDDEN, "this route answers another caller"),
-            Refusal::Store(_) => internal(),
+            AdmitCallerError::Anonymous => error(StatusCode::UNAUTHORIZED, "no known service key"),
+            AdmitCallerError::Other => {
+                error(StatusCode::FORBIDDEN, "this route answers another caller")
+            }
+            AdmitCallerError::Store(_) => internal(),
         })
 }
 

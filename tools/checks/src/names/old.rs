@@ -2,7 +2,7 @@
 
 /// Each unit's old modules. A module leaves the list when it is moved to the form the check asks
 /// for, and none ever enters it.
-const OLD: [(&str, &[&str]); 4] = [
+const OLD: [(&str, &[&str]); 3] = [
     (
         "conductor",
         &[
@@ -22,7 +22,6 @@ const OLD: [(&str, &[&str]); 4] = [
     ),
     ("egress", &["calls", "models", "oidc"]),
     ("sandbox", &["builds", "runs", "supervisor", "walls"]),
-    ("vault", &["credentials"]),
 ];
 
 pub fn is_old(unit: &str, module: &str) -> bool {
