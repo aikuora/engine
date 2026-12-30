@@ -163,7 +163,7 @@ impl Streaming {
             .ok()
             .flatten()?;
         (self.checked, self.expires) = (checking, checking + Duration::from_secs(remaining));
-        let kept = events_in(&mut work, &self.session, page).await.ok()?;
+        let kept = events_in(&mut work, &self.session, page, true).await.ok()?;
         work.commit().await.ok()?;
         Some(kept)
     }

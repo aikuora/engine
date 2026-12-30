@@ -16,7 +16,7 @@ pub use attempts::{
 pub use context::{Done, conversation};
 pub use events::{AnswerTree, Event, Kept, Stop};
 pub use scripts::{run_script, script_of, script_tools};
-pub use show::{Shows, show};
+pub use show::{Shows, is_show, show};
 pub use steps::{
     ModelStep, ToolStep, answer_origin, end_origin, message_origin, origin, turn_prefix,
 };
@@ -78,8 +78,8 @@ pub struct AgentSpec {
     pub tools: Vec<Tool>,
     /// Whether it offers `run_script` too.
     pub scripts: bool,
-    /// What it may show on a screen; none for an agent that answers with text only.
-    pub shows: Option<Shows>,
+    /// What it shows on a screen, unless a tool of its own has the name of the one that shows it.
+    pub shows: Shows,
 }
 
 /// The most bytes of text one live piece carries, since a `NOTIFY` payload holds at most 8,000.

@@ -107,11 +107,7 @@ impl<S: Stores, P: Modules, M: Models, C: Clock> Loop<'_, S, P, M, C> {
         if let Some(ran) = turn.kept_result(&id) {
             return Ok(Some(ran));
         }
-        if let Some(shows) = turn
-            .shows
-            .as_ref()
-            .filter(|_| choice.tool == SHOW && turn.offers(SHOW))
-        {
+        if let Some(shows) = turn.shows.as_ref().filter(|_| choice.tool == SHOW) {
             return self.show(turn, step, (shows, choice)).await.map(Some);
         }
         let chosen = Chosen::of(turn, &id, choice);

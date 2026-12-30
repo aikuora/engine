@@ -11,11 +11,12 @@ use tokio::time::Instant;
 
 use super::super::domain::{
     Answer, Done, Event, Kept, MAX_ANSWERS, MAX_CHOICES, Ran, Shows, Stop, TAKEN_AT_MOST,
-    TURN_SECONDS, ToolStep, answer_origin, run_script, show,
+    TURN_SECONDS, ToolStep, answer_origin, is_show, run_script, show,
 };
 use super::super::ports::{Clock, Held, Models, TurnError, TurnState};
 use super::answer::Answered;
 use super::{Loop, Modules, Stores};
+use crate::trees::SHOW;
 
 /// How a take-up of a turn ended in this replica: the turn ended, or it waits, holding nothing,
 /// for a run or a model call's outcome.
@@ -116,12 +117,13 @@ impl<S: Stores, P: Modules, M: Models, C: Clock> Loop<'_, S, P, M, C> {
             if agent.scripts {
                 offered.push(run_script(&offered));
             }
-            if let Some(shows) = &agent.shows {
-                offered.push(show(&shows.components));
+            if offered.iter().all(|tool| tool.name != SHOW) {
+                offered.push(show(&agent.shows.components));
             }
             self.store.offer(held, &offered).await?;
             offered
         };
+        let shows = offered.iter().any(is_show).then_some(agent.shows);
         let past = self.store.history(&held.project, &held.session).await?;
         let left = TURN_SECONDS.saturating_sub(state.elapsed_seconds);
         Ok(Ok(Turn {
@@ -130,7 +132,7 @@ impl<S: Stores, P: Modules, M: Models, C: Clock> Loop<'_, S, P, M, C> {
             agent: state.agent,
             offered,
             scripts: agent.scripts,
-            shows: agent.shows,
+            shows,
             past,
             done: Vec::new(),
             asking: state.model_step,

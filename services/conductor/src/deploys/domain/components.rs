@@ -112,19 +112,63 @@ struct Used {
     formats: usize,
 }
 
-/// Whether `schema` takes objects and says of every field it does not name whether it takes it: none
-/// beside the fields it names, or, when it names none, what each holds.
-fn says_every_field(schema: &Map<String, Value>) -> bool {
-    let others = schema.get("additionalProperties");
-    if schema.contains_key(NAMED) {
-        return others == Some(&Value::Bool(false));
-    }
-    let object = match schema.get("type") {
-        Some(Value::String(kind)) => kind == "object",
-        Some(Value::Array(kinds)) => kinds.iter().any(|kind| kind == "object"),
-        _ => false,
+/// Why a value that `schema` takes could hold a datum nobody declared, if it could: a value is one of
+/// those listed, or of a type, whose object names its fields and takes no other, and whose list says
+/// what it holds.
+fn undeclared(schema: &Value) -> Option<&'static str> {
+    let Value::Object(keywords) = schema else {
+        return (schema != &Value::Bool(false)).then_some("a part of its data takes anything");
     };
-    !object || others.is_some()
+    if ["const", "enum"]
+        .iter()
+        .any(|each| keywords.contains_key(*each))
+    {
+        return None;
+    }
+    let Some(kind) = keywords.get("type") else {
+        return undeclared_forms(keywords);
+    };
+    let is = |name: &str| {
+        kind == name
+            || kind
+                .as_array()
+                .is_some_and(|all| all.iter().any(|each| each == name))
+    };
+    if is("object") && keywords.get("additionalProperties") != Some(&Value::Bool(false)) {
+        return Some("an object in its data does not say `\"additionalProperties\": false`");
+    }
+    if is("array") && !keywords.contains_key("items") {
+        return Some("a list in its data does not say its `items`");
+    }
+    None
+}
+
+/// As `undeclared`, of a schema with no type: each of its forms says what it takes, or one of the
+/// schemas it must all follow does.
+fn undeclared_forms(keywords: &Map<String, Value>) -> Option<&'static str> {
+    const UNTYPED: &str = "a part of its data does not say its `type`";
+    let list = |keyword: &str| keywords.get(keyword).and_then(Value::as_array);
+    if let Some(forms) = list("anyOf").or_else(|| list("oneOf")) {
+        return forms.iter().find_map(undeclared);
+    }
+    let every = list("allOf").into_iter().flatten();
+    let mut whys = every.map(undeclared);
+    if whys.any(|why| why.is_none()) {
+        None
+    } else {
+        Some(UNTYPED)
+    }
+}
+
+/// The schemas of the values `schema` holds: its fields, and the items of its lists.
+fn values(schema: &Map<String, Value>) -> impl Iterator<Item = &Value> {
+    let named = schema.get(NAMED).and_then(Value::as_object);
+    let first = schema.get("prefixItems").and_then(Value::as_array);
+    named
+        .into_iter()
+        .flat_map(Map::values)
+        .chain(first.into_iter().flatten())
+        .chain(schema.get("items"))
 }
 
 /// Whether `schema` uses only the keywords it may, and no format nobody checks.
@@ -151,7 +195,7 @@ fn check_keywords(schema: &Map<String, Value>) -> Result<(), String> {
     Ok(())
 }
 
-/// Whether `schema`, and each schema within it, says every field it takes, within the levels a
+/// Whether `schema`, and each schema within it, says all it takes, within the levels a
 /// schema may have; the patterns and formats found are added to `used`.
 fn closed(schema: &Map<String, Value>, level: usize, used: &mut Used) -> Result<(), String> {
     if level > DATA_LEVELS_MAX {
@@ -167,15 +211,12 @@ fn closed(schema: &Map<String, Value>, level: usize, used: &mut Used) -> Result<
             check_field(field)?;
         }
     }
-    if !says_every_field(schema) {
-        return Err(
-            "an object in its data does not say `\"additionalProperties\": false`".to_owned(),
-        );
-    }
     for held in within(schema) {
         closed(held, level + 1, used)?;
     }
-    Ok(())
+    values(schema)
+        .find_map(undeclared)
+        .map_or(Ok(()), |why| Err(why.to_owned()))
 }
 
 /// The schemas `schema` holds; what is no schema object holds none.

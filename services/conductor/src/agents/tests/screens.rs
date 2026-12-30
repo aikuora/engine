@@ -183,7 +183,7 @@ async fn a_screen_is_unknown_to_another_person_and_another_project_in_postgres()
     for (project, found) in [(own, 1), (other, 0)] {
         let pool = &agents.platformed.database.app;
         let mut work = Work::begin(pool, &project).await.unwrap();
-        let read = screens(&PgTrees, &mut work, &ids).await.unwrap();
+        let read = screens(&PgTrees, &mut work, &ids, true).await.unwrap();
         assert_eq!(read.len(), found);
     }
 }
@@ -234,10 +234,7 @@ async fn a_component_is_shown_with_the_data_it_declares_and_no_other_in_postgres
 /// with its own input, and answers with text.
 #[tokio::test]
 async fn an_agent_with_its_own_tool_named_show_keeps_it_and_shows_no_screen_in_postgres() {
-    let mut own = manifest();
-    own["tools"][0]["name"] = json!("show");
-    own["agents"][0]["tools"] = json!(["show"]);
-    let agents = agents_platform_of(&own).await;
+    let agents = agents_platform_of(&with_its_own_show()).await;
     let session = agents.session().await;
     agents.say(&session, "Show it.").await;
     agents.script([
@@ -251,4 +248,72 @@ async fn an_agent_with_its_own_tool_named_show_keeps_it_and_shows_no_screen_in_p
         (&call["type"], &call["tool"]),
         (&json!("tool_call"), &json!("show"))
     );
+}
+
+/// `manifest()` with its writing tool, which waits for its approval, named `show`.
+fn with_its_own_show() -> Value {
+    let mut own = manifest();
+    own["tools"][0]["name"] = json!("show");
+    own["agents"][0]["tools"] = json!(["show"]);
+    own
+}
+
+/// `with_its_own_show()` with the tool `add_note` too, which its agent does not offer.
+fn with_both() -> Value {
+    let mut both = with_its_own_show();
+    let add_note = manifest()["tools"][0].clone();
+    both["tools"].as_array_mut().unwrap().push(add_note);
+    both
+}
+
+/// A turn goes on with the `show` it offered: the project's own, whose write a person approved, keeps
+/// its result though its agent in the newest version has no such tool.
+#[tokio::test]
+async fn an_agent_that_drops_its_own_show_mid_turn_keeps_the_result_of_its_write_in_postgres() {
+    let agents = agents_platform_of(&with_its_own_show()).await;
+    let session = agents.session().await;
+    agents.say(&session, "Show it.").await;
+    agents.script([
+        chooses(&[("show", json!({"text": "hello"}))]),
+        says("Done."),
+    ]);
+    assert!(matches!(agents.take().await[..], [Ok(Taken::Waits)]));
+    agents.until_it_waits().await;
+    let mut without = with_both();
+    without["agents"][0]["tools"] = json!(["add_note"]);
+    agents.platformed.deploy(&without).await;
+    agents.approve_and_run(&session, "succeeded").await;
+    assert!(matches!(agents.take().await[..], [Ok(Taken::Ended(_))]));
+    assert_eq!(
+        agents.kinds(&session).await,
+        [
+            "message",
+            "tool_call",
+            "tool_waiting",
+            "tool_result",
+            "answer",
+            "turn_ended"
+        ]
+    );
+}
+
+/// The other way: the screen a model wrote for its person never reaches a tool named `show` that the
+/// project adds mid-turn.
+#[tokio::test]
+async fn a_screen_never_reaches_a_tool_named_show_that_is_added_mid_turn_in_postgres() {
+    let agents = agents_platform_of(&manifest()).await;
+    let session = agents.session().await;
+    agents.say(&session, "Add it and show it.").await;
+    let add = ("add_note", json!({"text": "hello"}));
+    agents.script([chooses(&[add, ("show", table())]), says("Done.")]);
+    assert!(matches!(agents.take().await[..], [Ok(Taken::Waits)]));
+    agents.until_it_waits().await;
+    agents.platformed.deploy(&with_both()).await;
+    agents.approve_and_run(&session, "succeeded").await;
+    assert!(matches!(agents.take().await[..], [Ok(Taken::Ended(_))]));
+    let events = agents.events(&session).await;
+    let shown = events
+        .iter()
+        .filter(|kept| kept["event"]["type"] == "answer" && kept["event"]["tree"].is_object());
+    assert_eq!(shown.count(), 1, "{events:?}");
 }

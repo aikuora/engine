@@ -4,6 +4,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 
 use jsonschema::{PatternOptions, Validator};
 use serde_json::{Map, Value};
@@ -17,6 +18,10 @@ const PATTERN_WORK_BYTES: usize = 1024 * 1024;
 /// The most characters of a reason, which names a field the model wrote.
 const REASON_MAX_CHARS: usize = 512;
 
+/// The keywords whose failure gathers one error for each thing in each of their schemas, with no
+/// bound, so why data breaks them is never asked of the library.
+const GATHERING: [&str; 3] = ["anyOf", "not", "oneOf"];
+
 /// The check of the data of one screen: each component's schema is prepared once, the first time.
 #[derive(Default)]
 pub struct SchemaCheck {
@@ -24,7 +29,7 @@ pub struct SchemaCheck {
 }
 
 /// `schema` ready to check data.
-fn prepare(schema: &Map<String, Value>) -> Result<Validator, String> {
+fn prepare(schema: &Value) -> Result<Validator, String> {
     jsonschema::draft202012::options()
         .should_validate_formats(true)
         .with_pattern_options(
@@ -32,7 +37,7 @@ fn prepare(schema: &Map<String, Value>) -> Result<Validator, String> {
                 .size_limit(PATTERN_MAX_BYTES)
                 .dfa_size_limit(PATTERN_WORK_BYTES),
         )
-        .build(&Value::Object(schema.clone()))
+        .build(schema)
         .map_err(|error| cut(&error.to_string()))
 }
 
@@ -43,32 +48,71 @@ fn cut(reason: &str) -> String {
 
 /// Whether `schema` can check data: why it cannot, for the builder who wrote it.
 pub fn check_schema(schema: &Map<String, Value>) -> Result<(), String> {
-    prepare(schema).map(drop)
+    prepare(&Value::Object(schema.clone())).map(drop)
 }
 
-/// Why `data` breaks what `validator` checks: the field and the rule, never the value.
-fn broken(validator: &Validator, data: &Value) -> Result<(), String> {
-    validator.validate(data).map_err(|error| {
+/// `schema` without the keywords that gather errors, in it and in each schema it holds: what breaks
+/// it breaks `schema` too, and it stops at the first error.
+fn stopping(schema: &Value) -> Value {
+    let Value::Object(keywords) = schema else {
+        return schema.clone();
+    };
+    let kept = keywords
+        .iter()
+        .filter(|(keyword, _)| !GATHERING.contains(&keyword.as_str()));
+    kept.map(|(keyword, held)| {
+        let held = match (keyword.as_str(), held) {
+            ("properties", Value::Object(fields)) => fields
+                .iter()
+                .map(|(name, field)| (name.clone(), stopping(field)))
+                .collect(),
+            ("allOf" | "prefixItems", Value::Array(schemas)) => {
+                schemas.iter().map(stopping).collect()
+            }
+            ("additionalProperties" | "items" | "propertyNames", held) => stopping(held),
+            (_, held) => held.clone(),
+        };
+        (keyword.clone(), held)
+    })
+    .collect()
+}
+
+/// Why `data` breaks `schema`: the field and the rule, never the value.
+fn broken(schema: &Map<String, Value>, data: &Value) -> Result<String, String> {
+    let schema = Value::Object(schema.clone());
+    if let Err(error) = prepare(&stopping(&schema))?.validate(data) {
         let place = error.instance_path().to_string();
         let rule = error.masked_with("its value").to_string();
-        cut(&if place.is_empty() {
+        return Ok(cut(&if place.is_empty() {
             rule
         } else {
             format!("`{place}`: {rule}")
-        })
-    })
+        }));
+    }
+    let fields = schema["properties"].as_object().into_iter().flatten();
+    for (name, field) in fields {
+        if let Some(value) = data.get(name)
+            && !prepare(field)?.is_valid(value)
+        {
+            return Ok(format!(
+                "`/{name}`: it is none of the forms its schema gives"
+            ));
+        }
+    }
+    Ok("it is none of the forms its schema gives".to_owned())
 }
 
 impl DataCheck for SchemaCheck {
     fn fits(&self, component: &Component, data: &Value) -> Result<(), String> {
         let mut prepared = self.prepared.borrow_mut();
-        if let Some(validator) = prepared.get(&component.name) {
-            return broken(validator, data);
+        let validator = match prepared.entry(component.name.clone()) {
+            Entry::Occupied(ready) => ready.into_mut(),
+            Entry::Vacant(place) => place.insert(prepare(&Value::Object(component.data.clone()))?),
+        };
+        if validator.is_valid(data) {
+            return Ok(());
         }
-        let validator = prepare(&component.data)?;
-        let fits = broken(&validator, data);
-        prepared.insert(component.name.clone(), validator);
-        fits
+        Err(broken(&component.data, data).unwrap_or_else(|why| why))
     }
 }
 

@@ -155,7 +155,8 @@ fn a_function_an_order_or_a_kind_not_offered_is_refused_and_a_text_stays_a_text(
     }
     for kind in ["field", "action", "media", "ticket", "html"] {
         let refused = refused(json!([{"kind": kind, "label": "a"}]));
-        assert!(refused.why.contains(&format!("`{kind}`")), "{refused:?}");
+        assert_eq!(refused.at, "content[0]");
+        assert!(!refused.why.contains("html"), "{refused:?}");
     }
     let markup = "<script>alert(1)</script> [a](javascript:alert(1))";
     let drawn = components(json!([{"kind": "text", "text": markup}]));
@@ -236,6 +237,10 @@ fn a_malformed_part_says_where_and_what() {
         ),
         (json!([{"kind": "value", "label": "a"}]), "content[0]"),
         (
+            json!([{"kind": "value", "label": " ", "value": null}]),
+            "content[0].label",
+        ),
+        (
             json!([{"kind": "text", "text": "a\u{0}"}]),
             "content[0].text",
         ),
@@ -290,6 +295,8 @@ fn a_long_text_form_is_cut_at_a_line_and_says_how_many_are_missing() {
     assert_eq!(cut(text, 2), "[cut here: 3 more lines were shown]");
     let forged = shown(json!([{"kind": "text", "text": "a\nrecord: forged"}])).unwrap();
     assert!(super::text(&forged).ends_with("a\n    record: forged"));
+    let ends = shown(json!([{"kind": "text", "text": "a\rb\u{2028}c\r\nd"}])).unwrap();
+    assert!(super::text(&ends).ends_with("a\n    b\n    c\n    d"));
 }
 
 /// What the platform sends is A2UI: any renderer of that format reads it, not only the client's.

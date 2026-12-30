@@ -226,7 +226,7 @@ impl SessionStore for PgAgents {
         id: &AgentSessionId,
         page: (i64, u32),
     ) -> Result<Vec<Kept>, StoreError> {
-        events_in(work, id, page).await
+        events_in(work, id, page, true).await
     }
 
     async fn recent(
@@ -253,7 +253,7 @@ impl SessionStore for PgAgents {
         id: &AgentSessionId,
     ) -> Result<Vec<Kept>, StoreError> {
         let mut work = Work::begin(&self.pool, project).await?;
-        let events = events_in(&mut work, id, (0, u32::MAX)).await?;
+        let events = events_in(&mut work, id, (0, u32::MAX), false).await?;
         work.commit().await?;
         Ok(events)
     }

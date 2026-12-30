@@ -41,7 +41,14 @@ pub fn cut(text: &str, limit: usize) -> String {
 }
 
 fn one(text: &str) -> String {
-    text.lines().collect::<Vec<_>>().join(GOES_ON)
+    let ends = [
+        '\n', '\r', '\u{B}', '\u{C}', '\u{85}', '\u{2028}', '\u{2029}',
+    ];
+    text.replace("\r\n", "\n")
+        .trim_end_matches(ends)
+        .split(ends)
+        .collect::<Vec<_>>()
+        .join(GOES_ON)
 }
 
 /// A value as it is read: a text as written, anything else as JSON.

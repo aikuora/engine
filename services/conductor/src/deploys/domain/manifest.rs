@@ -221,10 +221,11 @@ pub struct Component {
     /// What it is for, by which a model chooses it.
     #[schemars(length(min = 1, max = DESCRIPTION_MAX_CHARS))]
     pub description: String,
-    /// Its data as a JSON Schema object (Draft 2020-12), at most 16 KiB: an object that takes no
-    /// field it does not name, and neither does any object within it, with no `$ref`, at most 16
-    /// levels, at most 64 formats and at most 16 patterns, each one a linear match can check: no lookaround and no
-    /// backreference.
+    /// Its data as a JSON Schema object (Draft 2020-12), at most 16 KiB, that says all it takes:
+    /// every object in it takes no field it does not name, every list says its `items`, and every
+    /// other value its `type`, its `enum` or its `const`. It has no `$ref`, at most 16 levels, at
+    /// most 64 formats and at most 16 patterns, each one a linear match can check: no lookaround
+    /// and no backreference.
     pub data: Map<String, Value>,
 }
 

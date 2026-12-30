@@ -88,12 +88,15 @@ impl TreeStore for PgTrees {
         &self,
         work: &mut Work,
         ids: &[String],
+        whole: bool,
     ) -> Result<Vec<KeptScreen>, StoreError> {
         let rows: Vec<(String, i32, String, String)> = sqlx::query_as(
-            "SELECT id::text, version, message, text_form FROM interface_tree
+            "SELECT id::text, version, CASE WHEN $2 THEN message ELSE 'null' END, text_form
+             FROM interface_tree
              WHERE id = ANY($1::uuid[]) AND message IS NOT NULL",
         )
         .bind(ids)
+        .bind(whole)
         .fetch_all(work.connection())
         .await?;
         rows.into_iter()

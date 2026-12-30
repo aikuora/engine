@@ -36,11 +36,13 @@ pub(super) fn kept(row: &PgRow) -> Result<Kept, StoreError> {
     })
 }
 
-/// The session's events after `after`, at most `limit`, in order, as part of `work`.
+/// The session's events after `after`, at most `limit`, in order, as part of `work`; each screen's
+/// tree with a null message unless `whole`.
 pub(super) async fn events_in(
     work: &mut Work,
     id: &AgentSessionId,
     (after, limit): (i64, u32),
+    whole: bool,
 ) -> Result<Vec<Kept>, StoreError> {
     let rows = sqlx::query(concat!(
         "SELECT ",
@@ -53,12 +55,12 @@ pub(super) async fn events_in(
     .fetch_all(work.connection())
     .await?;
     let mut events: Vec<Kept> = rows.iter().map(kept).collect::<Result<_, _>>()?;
-    draw(work, &mut events).await?;
+    draw(work, &mut events, whole).await?;
     Ok(events)
 }
 
 /// Gives each screen of `events` its message and its text form, which its tree alone keeps.
-async fn draw(work: &mut Work, events: &mut [Kept]) -> Result<(), StoreError> {
+async fn draw(work: &mut Work, events: &mut [Kept], whole: bool) -> Result<(), StoreError> {
     let ids: Vec<String> = events
         .iter()
         .filter_map(|kept| match &kept.event {
@@ -66,7 +68,7 @@ async fn draw(work: &mut Work, events: &mut [Kept]) -> Result<(), StoreError> {
             _ => None,
         })
         .collect();
-    let mut screens: HashMap<String, KeptScreen> = screens(&PgTrees, work, &ids)
+    let mut screens: HashMap<String, KeptScreen> = screens(&PgTrees, work, &ids, whole)
         .await?
         .into_iter()
         .map(|screen| (screen.id.clone(), screen))

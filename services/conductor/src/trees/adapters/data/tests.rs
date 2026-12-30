@@ -114,3 +114,27 @@ fn a_schema_opens_no_file_and_no_address() {
         assert!(check_schema(&schema).is_err(), "{place}");
     }
 }
+
+/// Interface attack 13: a small schema whose every rule fails for every item of a long list, inside
+/// a choice, where the library would keep an error for each.
+#[test]
+fn a_schema_that_fails_everywhere_takes_neither_time_nor_memory_without_end() {
+    let rules = vec![json!({"type": "null"}); 900];
+    let items = json!({"type": "array", "items": {"type": "integer", "allOf": rules}});
+    let data = json!({"field": vec![1; 65_000]});
+    for keyword in ["anyOf", "oneOf"] {
+        let ticket = component(&json!({keyword: [items]}));
+        let start = Instant::now();
+        let why = SchemaCheck::default().fits(&ticket, &data).unwrap_err();
+        assert_eq!(why, "`/field`: it is none of the forms its schema gives");
+        assert!(start.elapsed() < Duration::from_secs(5), "{keyword}");
+    }
+    let why = fits(
+        &json!({"type": "array", "anyOf": [{"items": {"type": "null"}}]}),
+        &json!("a"),
+    );
+    assert!(
+        why.unwrap_err().contains("array"),
+        "a plain rule is still named"
+    );
+}

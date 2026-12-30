@@ -218,11 +218,7 @@ impl<F: Fn(&Component, &Value) -> Result<(), String>> Reading<'_, F> {
         if !taken.contains(&kind) {
             return Err(Refused::new(
                 at,
-                format!(
-                    "`{}` is no `kind` it takes; here it is one of {}",
-                    shown(kind),
-                    taken.join(", ")
-                ),
+                format!("its `kind` is not one of {}", taken.join(", ")),
             ));
         }
         match kind {
@@ -273,10 +269,17 @@ impl<F: Fn(&Component, &Value) -> Result<(), String>> Reading<'_, F> {
         let fields = Fields::of(at, value, &["kind", "name", "data"])?;
         let name = fields.text("name", TITLE_MAX_CHARS)?;
         let Some(declared) = self.components.iter().find(|each| each.name == name) else {
-            return Err(Refused::new(
-                &fields.at("name"),
-                format!("`{}` is no component of this agent", shown(&name)),
-            ));
+            let names: Vec<&str> = self
+                .components
+                .iter()
+                .map(|each| each.name.as_str())
+                .collect();
+            let why = if names.is_empty() {
+                "this agent has no component".to_owned()
+            } else {
+                format!("it is not one of {}", names.join(", "))
+            };
+            return Err(Refused::new(&fields.at("name"), why));
         };
         let at = fields.at("data");
         let Some(data) = fields.fields.get("data") else {
@@ -307,9 +310,17 @@ fn datum(at: &str, value: &Value) -> Result<Datum, Refused> {
         return Err(fields.missing("value"));
     };
     Ok(Datum {
-        label: fields.text("label", TITLE_MAX_CHARS)?,
+        label: named(&fields.at("label"), fields.text("label", TITLE_MAX_CHARS)?)?,
         value: scalar(&fields.at("value"), value)?,
     })
+}
+
+/// `label`, unless it says nothing.
+fn named(at: &str, label: String) -> Result<String, Refused> {
+    if label.trim().is_empty() {
+        return Err(Refused::new(at, "it is empty"));
+    }
+    Ok(label)
 }
 
 /// A collection's columns: at least one, each named once.
@@ -328,7 +339,7 @@ fn columns(fields: &Fields<'_>) -> Result<Vec<String>, Refused> {
         let Value::String(column) = column else {
             return Err(Refused::new(&at, "it is not a text"));
         };
-        let column = bounded(&at, column, TITLE_MAX_CHARS)?;
+        let column = named(&at, bounded(&at, column, TITLE_MAX_CHARS)?)?;
         if columns.contains(&column) {
             return Err(Refused::new(&at, "another column has the same name"));
         }

@@ -51,10 +51,12 @@ pub trait TreeStore: Sync {
         screen: &KeptScreen,
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
 
-    /// Each kept screen whose tree `ids` names, in no order, read as part of `work`.
+    /// Each kept screen whose tree `ids` names, in no order, read as part of `work`; with a null
+    /// message unless `whole`.
     fn screens(
         &self,
         work: &mut Work,
         ids: &[String],
+        whole: bool,
     ) -> impl Future<Output = Result<Vec<KeptScreen>, StoreError>> + Send;
 }

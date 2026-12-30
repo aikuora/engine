@@ -58,14 +58,16 @@ pub async fn keep_screen(
     store.keep_screen(work, shown_in, screen).await
 }
 
-/// Each kept screen whose tree `ids` names, read as part of `work`.
+/// Each kept screen whose tree `ids` names, read as part of `work`; with a null message unless
+/// `whole`, for what reads only its text.
 pub async fn screens(
     store: &impl TreeStore,
     work: &mut Work,
     ids: &[String],
+    whole: bool,
 ) -> Result<Vec<KeptScreen>, StoreError> {
     if ids.is_empty() {
         return Ok(Vec::new());
     }
-    store.screens(work, ids).await
+    store.screens(work, ids, whole).await
 }

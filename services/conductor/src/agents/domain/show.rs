@@ -86,6 +86,15 @@ pub fn show(components: &[Component]) -> Tool {
     }
 }
 
+/// Whether `offered` is the engine's `show`, and not a tool of a builder's that has its name: a turn
+/// goes on with the one it offered, whatever version is the newest by then.
+pub fn is_show(offered: &Tool) -> bool {
+    let kind = offered
+        .input_schema
+        .pointer("/$defs/collection/properties/kind/enum/0");
+    offered.name == SHOW && kind.is_some_and(|kind| kind == "collection")
+}
+
 /// A list of parts, each one of those `names` names.
 fn any_of(names: &[&str]) -> Value {
     let parts: Vec<Value> = names

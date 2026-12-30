@@ -21,7 +21,7 @@ use crate::runs::{
     session_run, session_runs, session_script_calls,
 };
 
-use crate::trees::{Component, Refused, SHOW, SchemaCheck, Screen, check_screen};
+use crate::trees::{Component, Refused, SchemaCheck, Screen, check_screen};
 
 use super::super::domain::{
     AgentSpec, Answer, KeptAttempt, ModelStep, Shows, ToolStep, turn_prefix,
@@ -47,11 +47,8 @@ impl Deployed for Platform {
         let Some(newest) = newest_agent(&self.deploys, project, name).await? else {
             return Ok(None);
         };
-        let own = newest.tools.iter().any(|tool| tool.name == SHOW);
-        let shows = (!own).then(|| {
-            let components = newest.components.into_iter().map(component).collect();
-            Shows::new(newest.version.as_str(), &newest.agent.name, components)
-        });
+        let components = newest.components.into_iter().map(component).collect();
+        let shows = Shows::new(newest.version.as_str(), &newest.agent.name, components);
         let tools = newest
             .tools
             .into_iter()

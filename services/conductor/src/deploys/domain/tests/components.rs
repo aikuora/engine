@@ -118,9 +118,14 @@ fn a_field_that_is_not_checked_whole_or_cannot_be_named_is_refused() {
 
 #[test]
 fn components_patterns_and_levels_have_limits() {
-    let patterns = |count: usize| json!({"a": {"anyOf": vec![json!({"pattern": "^a"}); count]}});
-    let formats = |count: usize| json!({"a": {"anyOf": vec![json!({"format": "date"}); count]}});
-    let deep = |levels: usize| (0..levels).fold(json!({}), |held, _| json!({"items": held}));
+    let patterns = |count: usize| json!({"a": {"type": "string", "anyOf": vec![json!({"pattern": "^a"}); count]}});
+    let formats = |count: usize| json!({"a": {"type": "string", "anyOf": vec![json!({"format": "date"}); count]}});
+    let deep = |levels: usize| {
+        (0..levels).fold(
+            json!({"type": "null"}),
+            |held, _| json!({"type": "array", "items": held}),
+        )
+    };
     let field = "/components/0/data/properties";
     for (at_limit, past, why) in [
         (patterns(16), patterns(17), "17 patterns; at most 16"),
@@ -165,4 +170,45 @@ fn a_tool_named_show_is_refused_only_beside_components() {
     named["agents"][0]["components"] = json!(["ticket"]);
     assert!(refusal(&named).contains("its tool `show`"));
     refused_with("/agents/0/components", json!("ticket"), "invalid type");
+}
+
+/// Criterion 2: no datum the component does not declare has a place to hide in one it does.
+#[test]
+fn every_value_says_what_it_takes_and_what_a_schema_library_writes_is_accepted() {
+    let field = "/components/0/data/properties/lines/items/properties";
+    let text = json!({"type": "string"});
+    let closed =
+        json!({"type": "object", "properties": {"a": text}, "additionalProperties": false});
+    for wrong in [
+        json!({}),
+        json!(true),
+        json!({"description": "Anything."}),
+        json!({"type": "object", "additionalProperties": true}),
+        json!({"type": "object", "additionalProperties": text}),
+        json!({"type": "array"}),
+        json!({"type": "array", "prefixItems": [text]}),
+        json!({"type": "array", "items": {}}),
+        json!({"anyOf": [text, {}]}),
+        json!({"anyOf": [text, {"type": "array", "items": {"type": "object"}}]}),
+        json!({"allOf": [{"maxLength": 3}]}),
+    ] {
+        let refusal = refusal_with(field, json!({"a": wrong}));
+        assert!(
+            refusal.contains("its data does not say") || refusal.contains("takes anything"),
+            "{wrong}: {refusal}"
+        );
+    }
+    for right in [
+        closed.clone(),
+        json!({"type": ["string", "null"], "maxLength": 9}),
+        json!({"anyOf": [closed, {"type": "null"}]}),
+        json!({"oneOf": [{"const": "a"}, {"enum": [1, null]}]}),
+        json!({"type": "string", "allOf": [{"pattern": "^a"}, {"pattern": "b$"}]}),
+        json!({"allOf": [{"type": "string"}, {"maxLength": 3}]}),
+        json!({"type": "array", "prefixItems": [text], "items": false}),
+    ] {
+        let mut manifest = showing();
+        *manifest.pointer_mut(field).unwrap() = json!({"a": right});
+        assert!(parsed(&manifest).is_ok(), "{right}: {}", refusal(&manifest));
+    }
 }

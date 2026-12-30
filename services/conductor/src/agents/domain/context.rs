@@ -254,7 +254,7 @@ mod tests {
             output: 8192,
             tools: Vec::new(),
             scripts: false,
-            shows: None,
+            shows: super::super::Shows::new("v1", "assistant", Vec::new()),
         }
     }
 
