@@ -70,7 +70,7 @@ fn states() -> Object {
 }
 
 /// How the run of one input ended: its tool returned; the person took it out of its list, so nothing
-/// was sent; it was refused, so nothing was sent; its tool failed; its call was sent and no answer is
+/// was sent; a call of it was refused, so that call was not sent, though an earlier one may have been; its tool failed; its call was sent and no answer is
 /// known; or its call differed from the one saved.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]

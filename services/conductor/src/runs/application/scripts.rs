@@ -12,8 +12,9 @@ use super::super::domain::{
     AskedTool, HeldScript, NewScript, RUN_SCRIPT, RunState, SCRIPT_ENDED, ScriptCall, ToolAnswer,
     ToolRefusal, script_after_wait,
 };
-use super::super::ports::{Governor, NewRun, RunRecorder, ScriptStore, Sessions};
-use super::Accepted;
+use super::super::ports::{Governor, NewRun, RunGroups, RunRecorder, ScriptStore, Sessions};
+use super::list_writes::list_writes;
+use super::{Accepted, Moving};
 
 /// Asks for the script the session step `step` wrote, for the session's person, once: a session
 /// step asking again gets the run it started.
@@ -257,38 +258,68 @@ pub(super) async fn close(
     project: &ProjectId,
     run: &RunId,
 ) -> Result<Vec<(RunId, RunState)>, StoreError> {
-    let failed = store.fail_unended(work, run, SCRIPT_ENDED).await?;
+    let failed = fail_unended(store, work, run).await?;
     store.drop_component(work, project, run).await?;
+    Ok(failed)
+}
+
+/// Fails, as part of `work`, each run the script `run` started that is queued or waits; those.
+async fn fail_unended(
+    store: &impl ScriptStore,
+    work: &mut Work,
+    run: &RunId,
+) -> Result<Vec<(RunId, RunState)>, StoreError> {
+    let failed = store.fail_unended(work, run, SCRIPT_ENDED).await?;
     Ok(failed
         .into_iter()
         .map(|run| (run, RunState::Failed))
         .collect())
 }
 
-/// Moves, as part of `work` that holds the group of a run of `script` that just ended, that script,
-/// once it waits for it: it is queued again when every run of the call ended, or ends as the first of
-/// them that was not approved, its session told; each run that ended now, the script first. One still
-/// running asks for itself.
+/// Moves, as part of `work` that holds the group of a run of `script` that just ended or waits, that
+/// script, once it waits for it: it is queued again when every run of the call ended, or ends as the first
+/// of them that was not approved. When none of them runs any more, the writes that wait are shown to the
+/// person. Each run that ended now, the script first. One still running asks for itself.
 pub(super) async fn goes_on(
-    (store, sessions): (&impl ScriptStore, &dyn Sessions),
+    ports: Moving<'_, impl RunGroups, impl Governor>,
     work: &mut Work,
     project: &ProjectId,
     script: &RunId,
 ) -> Result<Vec<(RunId, RunState)>, StoreError> {
+    let store = ports.0;
+    let rest = store.at_rest(work, script).await?;
+    if rest.script.ended() || !rest.writes.is_empty() && rest.unapproved.is_none() {
+        return list_writes(ports, work, project, rest).await;
+    }
     let waited = store.waited(work, script).await?.unwrap_or_default();
-    let to = script_after_wait(&waited);
+    let to = rest
+        .unapproved
+        .unwrap_or_else(|| script_after_wait(&waited));
+    if let Some(output) = to.unapproved() {
+        return stopped((store, ports.1), work, (project, script), (to, output)).await;
+    }
+    if to == RunState::Queued {
+        let moved = (RunState::Waiting, to);
+        store.transition(work, script, moved, 0).await?;
+    }
+    Ok(Vec::new())
+}
+
+/// Ends, as part of `work`, the waiting `script` in `to` with `output`, its session told, and what it left:
+/// each run that ended now, the script first. One still running ends once it reports that it waits, and
+/// until then nothing else it asked for can be approved.
+async fn stopped(
+    (store, sessions): (&impl ScriptStore, &dyn Sessions),
+    work: &mut Work,
+    (project, script): (&ProjectId, &RunId),
+    (to, output): (RunState, &str),
+) -> Result<Vec<(RunId, RunState)>, StoreError> {
     let moved = (RunState::Waiting, to);
-    let Some(output) = to.unapproved() else {
-        if to == RunState::Queued {
-            store.transition(work, script, moved, 0).await?;
-        }
-        return Ok(Vec::new());
-    };
     let stopped = store
         .end(work, (project, script), moved, (output, 0))
         .await?;
     let Some(stopped) = stopped else {
-        return Ok(Vec::new());
+        return fail_unended(store, work, script).await;
     };
     if let Some((session, step)) = &stopped.session {
         sessions.run_ended(work, project, (session, step)).await?;

@@ -78,6 +78,8 @@ pub(super) fn held(row: &PgRow) -> Result<Held, StoreError> {
         parent_call: call
             .map(|call| u32::try_from(call).map_err(|_| unknown(&call.to_string())))
             .transpose()?,
+        grouped: row.try_get("grouped")?,
+        script_ended: row.try_get("script_ended")?,
     })
 }
 

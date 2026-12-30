@@ -1748,7 +1748,7 @@
       },
       "TogetherOutcome": {
         "type": "object",
-        "description": "How the run of one input ended: its tool returned; the person took it out of its list, so nothing\nwas sent; it was refused, so nothing was sent; its tool failed; its call was sent and no answer is\nknown; or its call differed from the one saved.",
+        "description": "How the run of one input ended: its tool returned; the person took it out of its list, so nothing\nwas sent; a call of it was refused, so that call was not sent, though an earlier one may have been; its tool failed; its call was sent and no answer is\nknown; or its call differed from the one saved.",
         "required": [
           "state"
         ],

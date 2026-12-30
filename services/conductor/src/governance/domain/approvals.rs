@@ -84,8 +84,8 @@ pub struct AnsweredBy {
 }
 
 /// An approval as kept: its run, the step it lets leave, which an approval opened before steps
-/// has none of, the person who answers it, where it stands, whether its lifetime passed, and its
-/// answer.
+/// has none of, the person who answers it, where it stands, whether its lifetime passed, whether it is
+/// answered alone, by its own id, rather than in a list, and its answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Approval {
     pub run: RunId,
@@ -93,6 +93,7 @@ pub struct Approval {
     pub person: Option<PersonId>,
     pub state: ApprovalState,
     pub past: bool,
+    pub alone: bool,
     pub answered: Option<AnsweredBy>,
 }
 
@@ -103,15 +104,17 @@ impl Approval {
     }
 }
 
-/// How a run whose step was not approved ends.
+/// How a run whose step was not approved ends; one taken out of its list stops no other.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotApproved {
     Rejected,
+    TakenOut,
     Expired,
 }
 
 /// Why an answer was refused: the approval is no longer pending, its lifetime passed, the answer
-/// names another version than its tree's, or a node that is no action of it.
+/// names another version than its tree's, a node that is no action of it or no write of its list, or does
+/// not say what it takes out of a list, or says it of what is no list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Conflict {
     Answered,
@@ -119,6 +122,7 @@ pub enum Conflict {
     Cancelled,
     Version,
     Node,
+    TakenOut,
 }
 
 impl Conflict {
@@ -129,6 +133,7 @@ impl Conflict {
             Self::Cancelled => "cancelled",
             Self::Version => "version",
             Self::Node => "node",
+            Self::TakenOut => "taken_out",
         }
     }
 }
@@ -141,15 +146,29 @@ pub fn judge_answer(
     tree: Option<&InterfaceTree>,
     (version, node): (u32, &str),
 ) -> Result<Action, Conflict> {
-    match approval.state {
-        ApprovalState::Pending if approval.past => return Err(Conflict::Expired),
-        ApprovalState::Pending => {}
-        ApprovalState::Approved | ApprovalState::Rejected => return Err(Conflict::Answered),
-        ApprovalState::Expired => return Err(Conflict::Expired),
-        ApprovalState::Cancelled => return Err(Conflict::Cancelled),
+    answerable(approval.state, approval.past)?;
+    action_of(tree, (version, node)).map(|(_, action)| action)
+}
+
+/// Whether what stands at `state`, its lifetime over when `past`, still takes an answer.
+pub(super) fn answerable(state: ApprovalState, past: bool) -> Result<(), Conflict> {
+    match state {
+        ApprovalState::Pending if past => Err(Conflict::Expired),
+        ApprovalState::Pending => Ok(()),
+        ApprovalState::Approved | ApprovalState::Rejected => Err(Conflict::Answered),
+        ApprovalState::Expired => Err(Conflict::Expired),
+        ApprovalState::Cancelled => Err(Conflict::Cancelled),
     }
+}
+
+/// `tree`, when it is of `version`, and the action of its node `node`.
+pub(super) fn action_of<'a>(
+    tree: Option<&'a InterfaceTree>,
+    (version, node): (u32, &str),
+) -> Result<(&'a InterfaceTree, Action), Conflict> {
     let tree = tree
         .filter(|tree| tree.version == version)
         .ok_or(Conflict::Version)?;
-    tree.root.action(node).ok_or(Conflict::Node)
+    let action = tree.root.action(node).ok_or(Conflict::Node)?;
+    Ok((tree, action))
 }

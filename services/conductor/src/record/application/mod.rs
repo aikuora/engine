@@ -51,6 +51,15 @@ pub enum RecordError {
 }
 
 impl RecordError {
+    /// Whether the call may not leave, rather than being one the run already sent or never saved.
+    fn refuses(&self) -> bool {
+        match self {
+            Self::Revoked => true,
+            Self::Refused(refusal) => *refusal != Refusal::NotRunning,
+            _ => false,
+        }
+    }
+
     /// Why the call was refused, as the record keeps it with the person the run acts for; none for
     /// a refusal a revocation caused, which its entry names with the revocation, nor for a store
     /// that failed.
@@ -182,6 +191,9 @@ pub async fn record_call<S: RecordStore, R: RunCheck, A: Allowance, M: Meter>(
     let recorded = checked_call(ports, project, run, asked).await;
     if let Some(reason) = recorded.as_ref().err().and_then(RecordError::reason) {
         record_call_refused((store, runs), (project, run), reason).await?;
+    }
+    if recorded.as_ref().is_err_and(RecordError::refuses) {
+        runs.note_refused(project, run).await?;
     }
     recorded
 }

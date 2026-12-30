@@ -8,13 +8,13 @@ use crate::governance::ToolName;
 use crate::ids::{AgentSessionId, ApprovalId, PersonId, ProjectId, RunId, StepId, VersionId};
 
 use super::super::domain::{
-    Ended, HELD_SECONDS, Held, RunCall, RunState, SessionRun, Step, StepState, Steps, ToolCallView,
+    Ended, Held, RunCall, RunState, SessionRun, Step, StepState, Steps, ToolCallView,
     Work as RunWork,
 };
 use super::super::ports::{Finish, NewRun, NewStep, RunStore};
-use super::rows::{EndedRow, ended, handed_out, held, person, tool};
+use super::rows::{EndedRow, ended, held, person, tool};
 use super::script_rows::place;
-use super::{sessions, steps};
+use super::{claims, sessions, steps};
 
 #[derive(Clone)]
 pub struct PgRuns {
@@ -55,11 +55,15 @@ impl PgRuns {
                     EXISTS (SELECT 1 FROM run script
                             WHERE script.id = run.parent_run_id
                               AND script.state NOT IN ('waiting', 'queued', 'running'))
+                        AND NOT (run.parent_group IS NOT NULL AND EXISTS (
+                            SELECT 1 FROM step WHERE step.run_id = run.id
+                                          AND step.decision = 'wait' AND step.state <> 'waiting'))
                         AS script_ended,
-                    (SELECT approval_id::text FROM step
-                     WHERE step.project_id = run.project_id AND step.run_id = run.id
-                       AND step.state = 'waiting'
-                     ORDER BY sequence LIMIT 1) AS approval_id
+                    (SELECT CASE WHEN run.parent_group IS NULL THEN approval_id ELSE run.list_id END
+                         FROM step
+                         WHERE step.project_id = run.project_id AND step.run_id = run.id
+                           AND step.state = 'waiting'
+                         ORDER BY sequence LIMIT 1)::text AS approval_id
              FROM run WHERE project_id = $1::uuid AND id = $2::uuid",
         )
         .bind(project.as_str())
@@ -117,33 +121,23 @@ impl RunStore for PgRuns {
         project: &ProjectId,
         scripts: bool,
     ) -> Result<Option<(RunWork, Option<PersonId>)>, StoreError> {
-        let row = sqlx::query(
-            "UPDATE run SET state = 'running', held_until = now() + make_interval(secs => $3)
-             WHERE (project_id, id) = (
-                 SELECT project_id, id FROM run
-                 WHERE project_id = $1::uuid AND state = 'queued'
-                   AND ($2 OR NOT EXISTS (SELECT 1 FROM script WHERE script.run_id = run.id))
-                 ORDER BY created_at, parent_call LIMIT 1 FOR UPDATE SKIP LOCKED)
-             RETURNING id::text AS id, tool, input::text AS input, version_id::text AS version_id,
-                       person_id::text AS person_id",
-        )
-        .bind(project.as_str())
-        .bind(scripts)
-        .bind(f64::from(HELD_SECONDS))
-        .fetch_optional(work.connection())
-        .await?;
-        row.map(|row| Ok((handed_out(&row)?, person(&row)?)))
-            .transpose()
+        claims::next(work, project, scripts).await
     }
 
     async fn hold_running(&self, work: &mut Work, run: &RunId) -> Result<Option<Held>, StoreError> {
         let row = sqlx::query(
             "SELECT run.tool, run.person_id::text AS person_id, run.parent_call,
                     COALESCE(run.session_id, script.session_id)::text AS session_id,
-                    COALESCE(run.session_step, script.session_step) AS session_step
+                    COALESCE(run.session_step, script.session_step) AS session_step,
+                    run.parent_group IS NOT NULL AS grouped,
+                    COALESCE(script.state NOT IN ('waiting', 'queued', 'running'), false)
+                        AS script_ended
              FROM run LEFT JOIN run script ON script.id = run.parent_run_id
              WHERE run.id = $1::uuid AND run.state = 'running'
-               AND (script.id IS NULL OR script.state IN ('waiting', 'queued', 'running'))
+               AND (script.id IS NULL OR script.state IN ('waiting', 'queued', 'running')
+                    OR run.parent_group IS NOT NULL AND EXISTS (
+                               SELECT 1 FROM step WHERE step.run_id = run.id
+                                 AND step.decision = 'wait' AND step.state <> 'waiting'))
              FOR UPDATE OF run",
         )
         .bind(run.as_str())

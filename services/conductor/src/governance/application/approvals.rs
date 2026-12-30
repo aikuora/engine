@@ -3,20 +3,20 @@
 //! holds the run's row and then the approval's, in that order, as a run's attempt holds the run's
 //! row when it reports that it waits, so whichever of the two comes second moves the run, once.
 
-use std::collections::BTreeMap;
-
 use serde_json::Value;
 
-use crate::database::{StoreError, Work, unknown};
+use crate::database::{StoreError, Work};
 use crate::identity::{ActingError, Caller};
 use crate::ids::{AgentSessionId, ApprovalId, PersonId, ProjectId, RunId, StepId};
-use crate::trees::{Action, InterfaceTree, Shown, Travel, shown_facts};
+use crate::trees::{Action, InterfaceTree};
 
 use super::super::domain::{
-    Approval, ApprovalLifetime, ApprovalState, Conflict, Effect, Endpoint, NotApproved, ToolName,
+    Approval, ApprovalLifetime, ApprovalState, Conflict, Endpoint, Given, NotApproved, ToolName,
     judge_answer,
 };
 use super::super::ports::{Answer, ApprovalRecorder, GovernanceStore, RunQueue, Trees, Versions};
+use super::answer_lists::{answer_list, expire_list, show_list};
+use super::describe_calls::declared;
 
 /// A step that waits for its approval: its run and id, the person the run acts for, who alone
 /// answers it, the session that started the run, if one did, the call it makes, its facts in
@@ -70,7 +70,7 @@ pub enum AnswerError {
 
 /// What reads, answers and expires approvals: where they are kept, their trees, the runs they move
 /// and the record.
-type Answering<'a, S, T, Q, R> = (&'a S, &'a T, &'a Q, &'a R);
+pub(super) type Answering<'a, S, T, Q, R> = (&'a S, &'a T, &'a Q, &'a R);
 
 /// Opens, as part of `work`, the approval of the step `opening` names, waiting `lifetime` for the
 /// person who asked, and shows its first tree: the call as the newest version declares it, at its
@@ -82,59 +82,26 @@ pub async fn open_approval(
     project: &ProjectId,
     (opening, lifetime): (Opening<'_>, ApprovalLifetime),
 ) -> Result<Opened, StoreError> {
-    let asked = (opening.person, lifetime, opening.effect);
+    let asked = (opening.person, Some(lifetime), opening.effect);
     let of = (opening.run, opening.step);
     let approval = store.open_approval(work, project, of, asked).await?;
-    let shown = shown(versions, work, &opening).await?;
+    let declared = declared(versions, work, opening.tool).await?;
+    let shown = declared.call(opening.endpoint, opening.facts)?;
     let shown_in = (project, &approval, opening.session);
     let tree = trees.show(work, shown_in, shown).await?;
     Ok(Opened { approval, tree })
 }
 
-/// What the tree of `opening`'s approval shows, read as part of `work`. A project with no version,
-/// which only a fixture has, declares no host and no description.
-async fn shown(
-    versions: &impl Versions,
-    work: &mut Work,
-    opening: &Opening<'_>,
-) -> Result<Shown, StoreError> {
-    let declared = versions.newest_in(work).await?.and_then(|newest| {
-        newest.uses.into_iter().find(|each| {
-            each.tool == *opening.tool
-                && each.endpoint.connector == opening.endpoint.connector
-                && each.endpoint.name == opening.endpoint.name
-        })
-    });
-    let travels: BTreeMap<String, Travel> = declared
-        .iter()
-        .flat_map(|each| each.facts.iter())
-        .filter_map(|(name, travels)| Travel::parse(travels).map(|travels| (name.clone(), travels)))
-        .collect();
-    let description = versions.description_in(work, opening.tool).await?;
-    Ok(Shown {
-        tool: opening.tool.as_str().to_owned(),
-        connector: opening.endpoint.connector.clone(),
-        host: declared
-            .as_ref()
-            .map_or_else(String::new, |each| each.host.clone()),
-        method: opening.endpoint.method.as_str().to_owned(),
-        path: opening.endpoint.path.clone(),
-        write: declared
-            .as_ref()
-            .is_none_or(|each| each.effect == Effect::Write),
-        facts: shown_facts(opening.facts, &travels).map_err(|error| unknown(&error.to_string()))?,
-        description: description.unwrap_or_default(),
-    })
-}
-
 /// Holds, as part of `work`, the run of `approval` and then the approval, when `person` is the one
-/// who answers it: the approval as held. To anyone else there is no such approval.
+/// who answers it, by its own id: the approval as held. To anyone else there is no such approval, nor is
+/// there one that is answered in a list, or will be.
 async fn held(
     (store, queue): (&impl GovernanceStore, &impl RunQueue),
     work: &mut Work,
     (approval, person): (&ApprovalId, &PersonId),
 ) -> Result<Option<Approval>, StoreError> {
-    let Some(found) = store.approval(work, approval, false).await? else {
+    let found = store.approval(work, approval, false).await?;
+    let Some(found) = found.filter(|found| found.alone) else {
         return Ok(None);
     };
     if queue.asker(work, &found.run).await?.as_ref() != Some(person) {
@@ -145,7 +112,7 @@ async fn held(
 
 /// What moves an approval and records it: where approvals are kept, the runs they move and the
 /// record.
-type Moving<'a, S, Q, R> = (&'a S, &'a Q, &'a R);
+pub(super) type Moving<'a, S, Q, R> = (&'a S, &'a Q, &'a R);
 
 /// Expires the held `approval`, as part of `work`, when it is pending past its lifetime: its run
 /// ends as expired, and its expiry is recorded; whether it expired.
@@ -196,7 +163,7 @@ async fn current(
     Ok(Some(held))
 }
 
-/// The approval `approval` and the tree it is shown in, only to `caller`'s person, who answers it,
+/// The approval `approval`, or the list of that id, and the tree it is shown in, only to `caller`'s person, who answers it,
 /// in a work that first checks their platform token still counts; one past its lifetime expires
 /// first, ending its run. An approval opened before trees were shown has none, and is shown to no
 /// one.
@@ -211,7 +178,10 @@ pub async fn show_approval(
     caller.check(&mut work).await?;
     let moving = (store, queue, recorder);
     let Some(held) = current(moving, &mut work, project, (approval, person)).await? else {
-        return Err(ShowError::NotFound);
+        let listed = (approval, person);
+        let shown = show_list(ports, &mut work, project, listed).await?;
+        work.commit().await?;
+        return Ok(shown);
     };
     let tree = trees
         .newest(&mut work, approval)
@@ -231,32 +201,45 @@ pub async fn show_approval(
 /// step leave, queueing the run if its attempt reported that it waits, or ends the run as
 /// rejected, and records the answer with the person and the node. An approval past its lifetime
 /// expires instead, and the answer is refused. To anyone but the person who asked there is no such
-/// approval.
+/// approval. The id of a list answers every approval in it, as `answer_list` does.
 pub async fn answer(
     ports: Answering<'_, impl GovernanceStore, impl Trees, impl RunQueue, impl ApprovalRecorder>,
     caller: &impl Caller,
     approval: &ApprovalId,
-    (version, node): (u32, &str),
+    given: Given<'_>,
 ) -> Result<ShownApproval, AnswerError> {
-    let (store, _, queue, recorder) = ports;
-    let (project, person) = (caller.project(), caller.person());
-    let mut work = store.begin(project).await?;
+    let store = ports.0;
+    let mut work = store.begin(caller.project()).await?;
     caller.check(&mut work).await?;
-    let asked = (project, person);
-    let (held, action, tree) =
-        match judged(ports, &mut work, asked, (approval, version, node)).await? {
-            Ok(judged) => judged,
-            Err(conflict) => {
-                // An approval that expired as it was answered stays expired.
-                work.commit().await?;
-                return Err(AnswerError::Conflict(conflict));
-            }
-        };
-    let moving = (store, queue, recorder);
-    let answered = (action, (person, version, node));
-    let state = settle(moving, &mut work, project, (approval, &held), answered).await?;
+    let asked = (caller.project(), caller.person());
+    let listed = store.listed(&mut work, approval, false).await?;
+    let answered = if listed.is_empty() {
+        answer_alone(ports, &mut work, asked, (approval, given)).await?
+    } else {
+        answer_list(ports, &mut work, asked, (approval, given)).await?
+    };
+    // An approval that expired as it was answered stays expired, though its answer is refused.
     work.commit().await?;
-    Ok(ShownApproval { state, tree })
+    answered.map_err(AnswerError::Conflict)
+}
+
+/// Answers, as part of `work`, the approval `approval` alone, as `answer` says, or why it is refused.
+async fn answer_alone(
+    ports: Answering<'_, impl GovernanceStore, impl Trees, impl RunQueue, impl ApprovalRecorder>,
+    work: &mut Work,
+    (project, person): (&ProjectId, &PersonId),
+    (approval, given): (&ApprovalId, Given<'_>),
+) -> Result<Result<ShownApproval, Conflict>, AnswerError> {
+    let (store, _, queue, recorder) = ports;
+    let judged = judged(ports, work, (project, person), (approval, given)).await?;
+    let (held, action, tree) = match judged {
+        Ok(judged) => judged,
+        Err(conflict) => return Ok(Err(conflict)),
+    };
+    let moving = (store, queue, recorder);
+    let answered = (action, (person, given.version, given.node));
+    let state = settle(moving, work, project, (approval, &held), answered).await?;
+    Ok(Ok(ShownApproval { state, tree }))
 }
 
 /// The held `approval`, the action `node` of its tree's version `version` takes and that tree,
@@ -265,15 +248,18 @@ async fn judged(
     ports: Answering<'_, impl GovernanceStore, impl Trees, impl RunQueue, impl ApprovalRecorder>,
     work: &mut Work,
     (project, person): (&ProjectId, &PersonId),
-    (approval, version, node): (&ApprovalId, u32, &str),
+    (approval, given): (&ApprovalId, Given<'_>),
 ) -> Result<Result<(Approval, Action, InterfaceTree), Conflict>, AnswerError> {
     let (store, trees, queue, recorder) = ports;
     let moving = (store, queue, recorder);
     let Some(held) = current(moving, work, project, (approval, person)).await? else {
         return Err(AnswerError::NotFound);
     };
+    if given.taken_out.is_some() {
+        return Ok(Err(Conflict::TakenOut));
+    }
     let tree = trees.newest(work, approval).await?;
-    let judged = judge_answer(&held, tree.as_ref(), (version, node));
+    let judged = judge_answer(&held, tree.as_ref(), (given.version, given.node));
     Ok(judged.and_then(|action| {
         tree.map(|tree| (held, action, tree))
             .ok_or(Conflict::Version)
@@ -330,7 +316,7 @@ pub async fn refuse(
     recorder.record_refused_answer(caller, reason).await
 }
 
-/// Expires each approval of `project` pending past its lifetime, each in a transaction of its own,
+/// Expires each approval of `project` pending past its lifetime, and each list, each in a transaction of its own,
 /// as an answer does: its run ends as expired, and its expiry is recorded. How many expired.
 pub async fn expire_due(
     ports: Moving<'_, impl GovernanceStore, impl RunQueue, impl ApprovalRecorder>,
@@ -349,25 +335,36 @@ pub async fn expire_due(
     Ok(expired)
 }
 
-/// Expires `approval` of `project` when it is pending past its lifetime, in a transaction that
-/// holds its run's row and then its own: whether it expired.
+/// Expires `approval` of `project`, or the list of that id, when it is pending past its lifetime, in a
+/// transaction that holds its run's row and then its own: whether it expired.
 async fn expire_one(
     ports: Moving<'_, impl GovernanceStore, impl RunQueue, impl ApprovalRecorder>,
     project: &ProjectId,
     approval: &ApprovalId,
 ) -> Result<bool, StoreError> {
-    let (store, queue, _) = ports;
+    let store = ports.0;
     let mut work = store.begin(project).await?;
-    let Some(found) = store.approval(&mut work, approval, false).await? else {
-        return Ok(false);
+    let expired = match store.approval(&mut work, approval, false).await? {
+        Some(found) => expire_alone(ports, &mut work, project, (approval, &found)).await?,
+        None => expire_list(ports, &mut work, project, approval).await?,
     };
-    queue.asker(&mut work, &found.run).await?;
-    let Some(held) = store.approval(&mut work, approval, true).await? else {
-        return Ok(false);
-    };
-    let expired = expire(ports, &mut work, project, (approval, &held)).await?;
     work.commit().await?;
     Ok(expired)
+}
+
+/// Expires, as part of `work`, `approval`, `found` for the run it names, once both are held.
+async fn expire_alone(
+    ports: Moving<'_, impl GovernanceStore, impl RunQueue, impl ApprovalRecorder>,
+    work: &mut Work,
+    project: &ProjectId,
+    (approval, found): (&ApprovalId, &Approval),
+) -> Result<bool, StoreError> {
+    let (store, queue, _) = ports;
+    queue.asker(work, &found.run).await?;
+    let Some(held) = store.approval(work, approval, true).await? else {
+        return Ok(false);
+    };
+    expire(ports, work, project, (approval, &held)).await
 }
 
 /// The projects with an approval pending, whose approvals the sweep looks at.

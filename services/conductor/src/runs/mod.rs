@@ -11,14 +11,17 @@ mod tests;
 
 pub use adapters::http::platform_router;
 pub use adapters::lost_runs_sweep::serve_lost;
+#[cfg(test)]
+pub use adapters::lost_runs_sweep::sweep_lost;
 pub use adapters::postgres::PgRuns;
 pub use adapters::rows::names_of;
 pub use adapters::scripts::script_sha256_of;
 pub use adapters::work::internal_router;
 pub use application::{
-    allow_step, call_of, end_step, fail, failed_of, hold_person, mark_step, person_in, person_of,
-    request_session_script, request_session_tool_call, running_tool, session_run, session_runs,
-    session_script_calls, step_of,
+    StepAnswer, allow_step, answer_runs, call_of, end_step, fail, failed_of, hold_person,
+    mark_step, note_refused, person_in, person_of, request_session_script,
+    request_session_tool_call, running_tool, session_run, session_runs, session_script_calls,
+    step_of,
 };
 pub use domain::{
     CallFacts, ENGINE_CHANGED, NewScript, RUN_SCRIPT, Refusal, RunCall, RunState, ScriptCall, Sent,

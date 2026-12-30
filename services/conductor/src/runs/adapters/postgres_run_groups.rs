@@ -4,13 +4,15 @@ use sqlx::Row;
 use sqlx::postgres::PgRow;
 
 use crate::database::{StoreError, Work};
-use crate::ids::{ProjectId, RunId};
+use crate::governance::{Gathered, endpoint_of};
+use crate::ids::{ApprovalId, ProjectId, RunId};
 
 use super::super::domain::{
-    AskedTogether, AskedTool, HeldScript, HeldTogether, KeptInput, RunState, SavedInput,
+    AskedTogether, AskedTool, AtRest, HeldScript, HeldTogether, KeptInput, RunState, SavedInput,
 };
 use super::super::ports::{RunGroups, RunStore as _};
-use super::postgres::PgRuns;
+use super::postgres::{PgRuns, run_id, unknown};
+use super::rows::{person, session, tool};
 use super::script_rows::{count, kept_refusal, place, state, tools};
 
 impl RunGroups for PgRuns {
@@ -72,6 +74,121 @@ impl RunGroups for PgRuns {
         .await?;
         work.commit().await
     }
+
+    async fn script_of(&self, work: &mut Work, run: &RunId) -> Result<Option<RunId>, StoreError> {
+        let script: Option<String> = sqlx::query_scalar(
+            "SELECT parent_run_id::text FROM run WHERE id = $1::uuid AND parent_group IS NOT NULL",
+        )
+        .bind(run.as_str())
+        .fetch_optional(work.connection())
+        .await?;
+        script.as_deref().map(run_id).transpose()
+    }
+
+    async fn at_rest(&self, work: &mut Work, script: &RunId) -> Result<AtRest, StoreError> {
+        let (stands, started, step): (String, Option<String>, Option<String>) = sqlx::query_as(
+            "SELECT state, session_id::text, session_step FROM run WHERE id = $1::uuid FOR UPDATE",
+        )
+        .bind(script.as_str())
+        .fetch_one(work.connection())
+        .await?;
+        let going: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM run
+                            WHERE parent_run_id = $1::uuid AND parent_group IS NOT NULL
+                              AND state IN ('queued', 'running'))",
+        )
+        .bind(script.as_str())
+        .fetch_one(work.connection())
+        .await?;
+        let unapproved: Option<String> = sqlx::query_scalar(
+            "SELECT state FROM run
+             WHERE parent_run_id = $1::uuid AND parent_group IS NOT NULL
+               AND state IN ('rejected', 'expired') AND NOT taken_out
+             ORDER BY parent_call LIMIT 1",
+        )
+        .bind(script.as_str())
+        .fetch_optional(work.connection())
+        .await?;
+        Ok(AtRest {
+            script: state(&stands)?,
+            session: session(started, step)?,
+            going,
+            unapproved: unapproved.as_deref().map(state).transpose()?,
+            writes: gathered(work, script).await?,
+        })
+    }
+
+    async fn list_runs(
+        &self,
+        work: &mut Work,
+        runs: &[RunId],
+        list: &ApprovalId,
+    ) -> Result<(), StoreError> {
+        let runs: Vec<&str> = runs.iter().map(RunId::as_str).collect();
+        sqlx::query("UPDATE run SET list_id = $2::uuid WHERE id = ANY($1::uuid[])")
+            .bind(runs)
+            .bind(list.as_str())
+            .execute(work.connection())
+            .await?;
+        Ok(())
+    }
+
+    async fn take_out(&self, work: &mut Work, run: &RunId) -> Result<(), StoreError> {
+        sqlx::query("UPDATE run SET taken_out = true WHERE id = $1::uuid")
+            .bind(run.as_str())
+            .execute(work.connection())
+            .await?;
+        Ok(())
+    }
+
+    async fn fail_waiting(
+        &self,
+        work: &mut Work,
+        runs: &[&RunId],
+        reason: &str,
+    ) -> Result<(), StoreError> {
+        let runs: Vec<&str> = runs.iter().map(|run| run.as_str()).collect();
+        sqlx::query(
+            "UPDATE run SET state = 'failed', ended_at = now(), output = $2
+             WHERE id = ANY($1::uuid[]) AND state = 'waiting'",
+        )
+        .bind(runs)
+        .bind(reason)
+        .execute(work.connection())
+        .await?;
+        Ok(())
+    }
+}
+
+/// The writes of the runs the script `script` started in groups that wait and are in no list yet, in the
+/// order of its calls.
+async fn gathered(work: &mut Work, script: &RunId) -> Result<Vec<Gathered>, StoreError> {
+    let rows = sqlx::query(
+        "SELECT run.id::text AS id, run.person_id::text AS person_id, run.tool, step.connector,
+                step.endpoint, step.method, step.path, step.facts,
+                step.approval_id::text AS approval_id
+         FROM run JOIN step ON step.run_id = run.id AND step.state = 'waiting'
+         WHERE run.parent_run_id = $1::uuid AND run.parent_group IS NOT NULL
+           AND run.state = 'waiting' AND run.list_id IS NULL
+         ORDER BY run.parent_call",
+    )
+    .bind(script.as_str())
+    .fetch_all(work.connection())
+    .await?;
+    rows.iter()
+        .map(|row| {
+            let (run, approval): (String, String) =
+                (row.try_get("id")?, row.try_get("approval_id")?);
+            Ok(Gathered {
+                run: run_id(&run)?,
+                approval: ApprovalId::parse(&approval).map_err(|error| unknown(&error.0))?,
+                person: person(row)?,
+                tool: tool(row)?,
+                endpoint: endpoint_of(row)?,
+                facts: row.try_get("facts")?,
+            })
+        })
+        .collect()
 }
 
 /// What the script `run` saved at the place of each input of `asked`, one row each, in order.
@@ -88,6 +205,7 @@ async fn saved_rows(
     let tool = asked.calls.first().map(|call| call.tool.as_ref());
     Ok(sqlx::query(
         "SELECT started.state, COALESCE(started.output, '') AS output, started.refused,
+                started.taken_out,
                 COALESCE(started.tool = $3 AND started.input = asked.input::jsonb
                          AND started.parent_group = $2, false) AS same,
                 EXISTS (SELECT 1 FROM step WHERE step.run_id = started.id
@@ -129,6 +247,7 @@ fn started_input(row: &PgRow, started: &str) -> Result<SavedInput, StoreError> {
     let kept = KeptInput::Started {
         state: state(started)?,
         output: row.try_get("output")?,
+        taken_out: row.try_get("taken_out")?,
         refused: row.try_get("refused")?,
         unknown: row.try_get("unknown")?,
     };

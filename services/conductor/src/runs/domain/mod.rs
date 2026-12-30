@@ -21,7 +21,8 @@ pub use scripts::{
     script_after_wait,
 };
 pub use together::{
-    AskedTogether, HeldTogether, InputOutcome, KeptInput, SavedInput, TOGETHER, TogetherAnswer,
+    AskedTogether, AtRest, HeldTogether, InputOutcome, KeptInput, SavedInput, TOGETHER,
+    TogetherAnswer,
 };
 
 use crate::governance::{Endpoint, ToolName};
@@ -137,6 +138,8 @@ impl Outcome {
 pub const HELD_SECONDS: u32 = 3 * protocol::HOLD_AGAIN_SECONDS;
 /// The times in a row a run is queued again after it was lost; lost once more, it fails.
 pub const LOST_AT_MOST: i32 = 2;
+/// The output of a run whose write the person took out of its list.
+pub const TAKEN_OUT: &str = "the person took the call out of its list, so nothing was sent";
 /// The output of a run lost too often.
 pub const LOST: &str = "the engine stopped each time while the tool ran, so it was given up";
 
@@ -249,6 +252,10 @@ pub struct Held {
     pub person: Option<PersonId>,
     pub session: Option<(AgentSessionId, String)>,
     pub parent_call: Option<u32>,
+    /// Whether it is one of a group, whose writes wait together.
+    pub grouped: bool,
+    /// Whether its script ended, so it makes no call it had not saved.
+    pub script_ended: bool,
 }
 
 impl Held {

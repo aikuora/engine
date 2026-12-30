@@ -22,7 +22,7 @@ hold at most 32 KiB.
 `together(add_note, [{'text': 'a'}, {'text': 'b'}])`. Use it whenever you write more than one thing, so the \
 person is asked once for all. It gives back, in order, an object for each input with `input`, `state`, \
 `output` and `error`, and raises nothing for one that failed. `state` is `done`, `taken_out` (the person \
-took it out), `refused`, `failed`, `uncertain` (it was sent and may have happened, so do not repeat it) or \
+took it out), `refused` (the system did not allow a call of it; an earlier one may have happened), `failed`, `uncertain` (it was sent and may have happened, so do not repeat it) or \
 `diverged`.
 - It has Python's `json`, `csv`, `datetime`, `decimal`, `collections`, `itertools`, `re`, \
 `statistics` and `math`, among others; import them as usual. It has no files, network, packages or \

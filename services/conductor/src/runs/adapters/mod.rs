@@ -1,3 +1,4 @@
+mod claims;
 mod held_runs_routes;
 pub mod http;
 pub mod lost_runs_sweep;

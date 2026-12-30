@@ -12,8 +12,8 @@ use super::super::domain::{
 use super::super::ports::{
     Finish, Governor, RunGroups, RunRecorder, RunStore, ScriptStore, Sessions,
 };
-use super::scripts::close;
-use super::tell;
+use super::scripts::{close, goes_on};
+use super::{Moving, tell};
 
 #[derive(Debug, thiserror::Error)]
 pub enum FinishError {
@@ -49,7 +49,7 @@ pub async fn finish_run(
     let mut work = store.begin(project).await?;
     store.hold_family(&mut work, run).await?;
     let (ended, script) = end_attempt(store, &mut work, (project, run), finish).await?;
-    let mut others = tell((store, sessions), &mut work, project, &ended).await?;
+    let mut others = tell((store, sessions, governor), &mut work, project, &ended).await?;
     // After its session is told: every transaction holds a session before a component.
     if script {
         others.extend(close(store, &mut work, project, run).await?);
@@ -96,7 +96,8 @@ struct Attempt {
     others: Vec<(RunId, RunState)>,
 }
 
-/// Cancels, as part of `work`, the approvals of the runs that failed with `run`, and then records how its
+/// Cancels, as part of `work`, what `run` still waited for when it ended, and the approvals of the runs that
+/// failed with it, and then records how its
 /// attempt ended, with its compute, what it asked the system for and was refused, and each run that ended
 /// with it.
 async fn settle(
@@ -105,7 +106,10 @@ async fn settle(
     (project, run): (&ProjectId, &RunId),
     (attempt, finish): (Attempt, &Finish<'_>),
 ) -> Result<(), StoreError> {
-    let failed = failed_of(&attempt.others);
+    let mut failed = failed_of(&attempt.others);
+    if attempt.state.ended() {
+        failed.push(run.clone());
+    }
     governor.cancel_approvals(work, &failed).await?;
     let ended = (attempt.state, finish.run_micros);
     recorder
@@ -179,7 +183,8 @@ async fn waited(
     let (script, person) = hold_attempt(store, work, run).await?;
     let to = after_wait(store, work, run, script.as_deref()).await?;
     let moved = (to, finish.run_micros);
-    let (ended, mut others) = go_on((store, sessions), work, (project, run), moved).await?;
+    let (ended, mut others) =
+        go_on((store, sessions, governor), work, (project, run), moved).await?;
     if script.is_some() && ended.is_some() {
         others.extend(close(store, work, project, run).await?);
     }
@@ -238,23 +243,33 @@ async fn after_wait(
 }
 
 /// Moves, as part of `work`, the running `run` to `to`, ending it, with what started it told, when
-/// what it waited for ended it: the state it ended in, if it did, and each run that ended with it.
+/// what it waited for ended it; one of a group that waits may be the last its script's writes are listed
+/// after: the state it ended in, if it did, and each run that ended with it.
 async fn go_on(
-    (store, sessions): (&impl ScriptStore, &dyn Sessions),
+    ports: Moving<'_, impl RunGroups, impl Governor>,
     work: &mut Work,
     (project, run): (&ProjectId, &RunId),
     (to, run_micros): (RunState, u64),
 ) -> Result<(Option<RunState>, Vec<(RunId, RunState)>), FinishError> {
+    let store = ports.0;
     let moved = (RunState::Running, to);
     let Some(output) = to.unapproved() else {
         store.transition(work, run, moved, run_micros).await?;
-        return Ok((None, Vec::new()));
+        let script = match to {
+            RunState::Waiting => store.script_of(work, run).await?,
+            _ => None,
+        };
+        let stopped = match script {
+            Some(script) => goes_on(ports, work, project, &script).await?,
+            None => Vec::new(),
+        };
+        return Ok((None, stopped));
     };
     let ended = store
         .end(work, (project, run), moved, (output, run_micros))
         .await?
         .ok_or(FinishError::NotRunning)?;
-    let stopped = tell((store, sessions), work, project, &ended).await?;
+    let stopped = tell(ports, work, project, &ended).await?;
     Ok((Some(to), stopped))
 }
 
@@ -291,7 +306,7 @@ pub async fn allow_step(
 /// its attempt reports that it waits. The runs that ended now and how, the script that called the run
 /// among them, so their end is recorded.
 pub async fn end_step(
-    (store, sessions): (&impl ScriptStore, &dyn Sessions),
+    ports: Moving<'_, impl RunGroups, impl Governor>,
     work: &mut Work,
     project: &ProjectId,
     (run, step): (&RunId, Option<&StepId>),
@@ -300,21 +315,28 @@ pub async fn end_step(
     let Some(output) = ended.unapproved() else {
         return Ok(Vec::new());
     };
-    if let Some(step) = step {
-        let to = if ended == RunState::Rejected {
-            StepState::Rejected
-        } else {
-            StepState::Expired
-        };
-        store
-            .move_step(work, step, (StepState::Waiting, to))
-            .await?;
-    }
-    let moved = (RunState::Waiting, ended);
-    let Some(stopped) = store.end(work, (project, run), moved, (output, 0)).await? else {
+    let step = step.map(|step| (step, StepState::unapproved(ended)));
+    let stopped = stop(ports.0, work, (project, run, step), (ended, output)).await?;
+    let Some(stopped) = stopped else {
         return Ok(Vec::new());
     };
     let mut all = vec![(run.clone(), ended)];
-    all.extend(tell((store, sessions), work, project, &stopped).await?);
+    all.extend(tell(ports, work, project, &stopped).await?);
     Ok(all)
+}
+
+/// Ends, as part of `work`, the waiting `step` of `run` in its state, and the run, once it waits, in `to`
+/// with `output`: the run as it ended, if it did now.
+pub(super) async fn stop(
+    store: &impl RunStore,
+    work: &mut Work,
+    (project, run, step): (&ProjectId, &RunId, Option<(&StepId, StepState)>),
+    (to, output): (RunState, &str),
+) -> Result<Option<Ended>, StoreError> {
+    if let Some((step, ended)) = step {
+        let moved = (StepState::Waiting, ended);
+        store.move_step(work, step, moved).await?;
+    }
+    let moved = (RunState::Waiting, to);
+    store.end(work, (project, run), moved, (output, 0)).await
 }

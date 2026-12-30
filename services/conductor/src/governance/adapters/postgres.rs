@@ -13,7 +13,8 @@ use super::super::domain::{
     Use,
 };
 use super::super::ports::{GovernanceStore, Kept, UseOf};
-use super::approval_rows::{ApprovalRow, approval_of};
+use super::approval_rows::{approval_columns, approval_of};
+use super::listed_approvals;
 
 /// Writes the Grant of one use as a project admin approved it, in place of the one not revoked.
 const APPROVE: &str = "INSERT INTO tool_grant
@@ -113,16 +114,6 @@ fn values(row: &PgRow, tool: &ToolName, grant: &Grant) -> Result<Option<Use>, St
         facts: serde_json::from_str(facts.as_deref().unwrap_or("{}"))
             .map_err(|error| unknown(&error.to_string()))?,
     }))
-}
-
-/// The query of one approval by its id, with every column an approval is read with, in the order
-/// of `ApprovalRow`.
-macro_rules! approval_columns {
-    () => {
-        "SELECT run_id::text, step_id::text, person_id::text, state, expires_at <= now(),
-                answered_by::text, tree_version, node
-         FROM approval WHERE id = $1::uuid"
-    };
 }
 
 impl PgGovernance {
@@ -288,13 +279,13 @@ impl GovernanceStore for PgGovernance {
         work: &mut Work,
         project: &ProjectId,
         (run, step): (&RunId, &StepId),
-        (person, lifetime, effect): (Option<&PersonId>, ApprovalLifetime, &Value),
+        (person, lifetime, effect): (Option<&PersonId>, Option<ApprovalLifetime>, &Value),
     ) -> Result<ApprovalId, StoreError> {
         let id: String = sqlx::query_scalar(
             "INSERT INTO approval
-                 (project_id, run_id, step_id, effect, state, person_id, expires_at)
+                 (project_id, run_id, step_id, effect, state, person_id, expires_at, gathering)
              VALUES ($1::uuid, $2::uuid, $3::uuid, $4::jsonb, 'pending', $5::uuid,
-                     now() + make_interval(secs => $6))
+                     now() + make_interval(secs => $6), $6 IS NULL)
              RETURNING id::text",
         )
         .bind(project.as_str())
@@ -302,7 +293,7 @@ impl GovernanceStore for PgGovernance {
         .bind(step.as_str())
         .bind(effect.to_string())
         .bind(person.map(PersonId::as_str))
-        .bind(f64::from(lifetime.seconds()))
+        .bind(lifetime.map(|lifetime| f64::from(lifetime.seconds())))
         .fetch_one(work.connection())
         .await?;
         ApprovalId::parse(&id).map_err(|error| unknown(&error.0))
@@ -315,15 +306,33 @@ impl GovernanceStore for PgGovernance {
         hold: bool,
     ) -> Result<Option<Approval>, StoreError> {
         let query = if hold {
-            concat!(approval_columns!(), " FOR UPDATE")
+            approval_columns!("id = $1::uuid FOR UPDATE")
         } else {
-            approval_columns!()
+            approval_columns!("id = $1::uuid")
         };
-        let row: Option<ApprovalRow> = sqlx::query_as(query)
+        let row = sqlx::query(query)
             .bind(approval.as_str())
             .fetch_optional(work.connection())
             .await?;
-        row.map(approval_of).transpose()
+        row.as_ref().map(approval_of).transpose()
+    }
+
+    async fn list_approvals(
+        &self,
+        work: &mut Work,
+        approvals: &[&ApprovalId],
+        lifetime: ApprovalLifetime,
+    ) -> Result<Option<ApprovalId>, StoreError> {
+        listed_approvals::list(work, approvals, lifetime).await
+    }
+
+    async fn listed(
+        &self,
+        work: &mut Work,
+        list: &ApprovalId,
+        hold: bool,
+    ) -> Result<Vec<(ApprovalId, Approval)>, StoreError> {
+        listed_approvals::of(work, list, hold).await
     }
 
     async fn mark(
@@ -350,8 +359,9 @@ impl GovernanceStore for PgGovernance {
 
     async fn due(&self, work: &mut Work) -> Result<Vec<ApprovalId>, StoreError> {
         let due: Vec<String> = sqlx::query_scalar(
-            "SELECT id::text FROM approval WHERE state = 'pending' AND expires_at <= now()
-             ORDER BY expires_at",
+            "SELECT COALESCE(list_id, id)::text FROM approval
+             WHERE state = 'pending' AND expires_at <= now()
+             GROUP BY 1 ORDER BY min(expires_at)",
         )
         .fetch_all(work.connection())
         .await?;

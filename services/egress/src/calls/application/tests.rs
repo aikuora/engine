@@ -261,14 +261,17 @@ async fn a_call_without_a_valid_signed_request_is_neither_recorded_nor_opened_no
 
 #[tokio::test]
 async fn sends_nothing_when_conductor_refuses_or_cannot_be_asked() {
-    for failure in [
-        PortError::Refused("409".to_owned()),
-        PortError::Unavailable("no answer".to_owned()),
+    for (failure, expected) in [
+        (PortError::Refused("409".to_owned()), SendError::NotRecorded),
+        (
+            PortError::Unavailable("no answer".to_owned()),
+            SendError::RecordAway,
+        ),
     ] {
         let journal = Journal::default();
         assert_eq!(
             send_with(recorder(&journal, Err(failure)), true).await,
-            Err(SendError::NotRecorded)
+            Err(expected)
         );
         assert_eq!(journal.steps(), [format!("record {BODY}")]);
     }

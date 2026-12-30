@@ -12,7 +12,7 @@
   "paths": {
     "/v1/projects/{project_id}/approvals/{approval_id}": {
       "get": {
-        "summary": "Reads an approval of a call a run waits on, and the tree it is shown in, as the person the run\nacts for: the one who asked for its tool call, or whose session's agent did. A tool call with\nno session shows its tree here; one past its lifetime is read expired, and its run ends so.",
+        "summary": "Reads an approval of a call a run waits on, and the tree it is shown in, as the person the run\nacts for: the one who asked for its tool call, or whose session's agent did. A tool call with\nno session shows its tree here; one past its lifetime is read expired, and its run ends so. The id of\na list reads every call in it, and a call of a list is no approval by any id of its own.",
         "operationId": "readApproval",
         "parameters": [
           {
@@ -75,7 +75,7 @@
     },
     "/v1/projects/{project_id}/approvals/{approval_id}/answer": {
       "post": {
-        "summary": "Answers a pending approval as the person the run acts for, with the id of an action node of the\ntree it was shown in and that tree's version; conductor takes the answer from its own copy of\nthe tree. Approving lets the call leave, queueing the run again once its attempt ended waiting;\nrejecting ends the run as rejected, and nothing leaves.",
+        "summary": "Answers a pending approval as the person the run acts for, with the id of an action node of the\ntree it was shown in and that tree's version; conductor takes the answer from its own copy of\nthe tree. Approving lets the call leave, queueing the run again once its attempt ended waiting;\nrejecting ends the run as rejected, and nothing leaves. A list is answered whole, in one transaction:\nits calls leave one after another but for those taken out, and rejecting it, or taking out every one,\nends the script that asked for them.",
         "operationId": "answerApproval",
         "parameters": [
           {
@@ -149,7 +149,7 @@
             }
           },
           "409": {
-            "description": "The approval was answered, expired or cancelled, the version named is not its tree's, or the node is no action of it.",
+            "description": "The approval was answered, expired or cancelled, the version named is not its tree's, the node is no action of it, `taken_out` names no call of the list, or it is missing for a list or given for one call.",
             "content": {
               "application/json": {
                 "schema": {
@@ -879,7 +879,7 @@
     "schemas": {
       "AnswerRequest": {
         "type": "object",
-        "description": "An answer: the version of the tree it was shown in, and the id of the action node chosen.",
+        "description": "An answer: the version of the tree it was shown in, and the id of the action node chosen. To approve a\nlist, it also says which of its calls are taken out, by the ids of their effects, even when none is.",
         "required": [
           "tree_version",
           "node"
@@ -889,6 +889,17 @@
             "type": "string",
             "maxLength": 128,
             "minLength": 1
+          },
+          "taken_out": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Only for a list. Approving one without it is refused.",
+            "maxItems": 50
           },
           "tree_version": {
             "type": "integer",
@@ -2131,6 +2142,54 @@
       },
       "TreeNode": {
         "oneOf": [
+          {
+            "type": "object",
+            "description": "Several calls that change something outside, answered together: which list of how many it is, how\nmany calls it holds and how many they all hold. Its children are the tool's description, once,\neach call as an effect, and both answers. Approving it approves every call it holds but those\nthe answer takes out, by the ids of their effects. Only the platform makes one.",
+            "required": [
+              "kind",
+              "id",
+              "number",
+              "of",
+              "count",
+              "total_count",
+              "children"
+            ],
+            "properties": {
+              "children": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TreeNode"
+                }
+              },
+              "count": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 1
+              },
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "const": "list"
+              },
+              "number": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 1
+              },
+              "of": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 1
+              },
+              "total_count": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 1
+              }
+            }
+          },
           {
             "type": "object",
             "description": "The call a tool asks to make: its tool, the connector and host it reaches, its request, and\nwhether it changes something outside rather than only reading; its children say the rest.",

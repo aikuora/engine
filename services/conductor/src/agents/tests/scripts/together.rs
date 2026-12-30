@@ -182,6 +182,33 @@ async fn each_state_is_told_apart_in_postgres() {
     assert_eq!(states(&answered), ["refused", "uncertain", "diverged"]);
 }
 
+/// A call refused before it is read, or once it was let out, is as refused as one its tool never uses.
+#[tokio::test]
+async fn a_call_over_its_limits_or_refused_by_the_record_is_told_as_refused_in_postgres() {
+    let taking = Taking::begun().await;
+    let agents = &taking.agents;
+    let platformed = &agents.platformed;
+    let call = (1, "list_notes", &PAGES[..2]);
+    taking.asks_together(call).await;
+    let long = agents.next("list_notes").await;
+    let body = "a".repeat(protocol::CALL_BODY_MAX_BYTES + 1);
+    let asked = platformed.ask_with(&long, (1, "notes.list"), &body).await;
+    assert_eq!(asked.status, 400);
+    let let_out = agents.next("list_notes").await;
+    let decided = platformed.ask_with(&let_out, (1, "notes.list"), "").await;
+    let request = &decided.json()["request"];
+    let revoked = platformed.revoke_credential(&agents.admin, "notes");
+    assert_eq!(revoked.await.status, 200);
+    let recorded = platformed.record_body(&let_out, request, "").await;
+    assert_eq!(recorded.status, 409);
+    for run in [&long, &let_out] {
+        let ended = platformed.finish_as(run, ("failed", "why"), &[]).await;
+        assert_eq!(ended.status, 204);
+    }
+    let answered = taking.asks_together(call).await;
+    assert_eq!(states(&answered), ["refused", "refused"]);
+}
+
 #[tokio::test]
 async fn a_revocation_refuses_the_runs_that_did_not_start_in_postgres() {
     let taking = Taking::begun().await;

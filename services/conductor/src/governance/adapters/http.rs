@@ -18,12 +18,12 @@ use crate::http::{PlatformError, Sent, internal, json_body, platform_error};
 use crate::identity::{Acting, Bearer};
 use crate::ids::ApprovalId;
 use crate::platform::Platform;
-use crate::trees::{InterfaceTree, example_tree};
+use crate::trees::{InterfaceTree, LIST_WRITES_MAX, example_tree};
 
 use super::super::application::{
     AnswerError, ShowError, ShownApproval, answer, refuse, show_approval,
 };
-use super::super::domain::{ApprovalState, Conflict};
+use super::super::domain::{ApprovalState, Conflict, Given};
 
 /// The longest node id an answer may name; every node of a tree has a shorter one.
 const NODE_MAX_CHARS: usize = 128;
@@ -56,7 +56,8 @@ pub struct ApprovalBody {
     pub tree: InterfaceTree,
 }
 
-/// An answer: the version of the tree it was shown in, and the id of the action node chosen.
+/// An answer: the version of the tree it was shown in, and the id of the action node chosen. To approve a
+/// list, it also says which of its calls are taken out, by the ids of their effects, even when none is.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 #[schema(as = AnswerRequest, examples(json!({"tree_version": 1, "node": "approve"})))]
@@ -65,6 +66,23 @@ pub struct AnswerBody {
     pub tree_version: u32,
     #[schema(min_length = 1, max_length = 128)]
     pub node: String,
+    /// Only for a list. Approving one without it is refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(max_items = 50)]
+    pub taken_out: Option<Vec<String>>,
+}
+
+impl AnswerBody {
+    /// Whether it is within its limits.
+    fn valid(&self) -> bool {
+        let node = |id: &String| (1..=NODE_MAX_CHARS).contains(&id.len());
+        self.tree_version > 0
+            && node(&self.node)
+            && self
+                .taken_out
+                .iter()
+                .all(|ids| ids.len() <= LIST_WRITES_MAX && ids.iter().all(node))
+    }
 }
 
 pub fn router() -> OpenApiRouter<Platform> {
@@ -102,7 +120,8 @@ fn no_such_approval() -> Response {
 
 /// Reads an approval of a call a run waits on, and the tree it is shown in, as the person the run
 /// acts for: the one who asked for its tool call, or whose session's agent did. A tool call with
-/// no session shows its tree here; one past its lifetime is read expired, and its run ends so.
+/// no session shows its tree here; one past its lifetime is read expired, and its run ends so. The id of
+/// a list reads every call in it, and a call of a list is no approval by any id of its own.
 #[utoipa::path(
     get,
     path = "/v1/projects/{project_id}/approvals/{approval_id}",
@@ -140,7 +159,9 @@ async fn read_handler(
 /// Answers a pending approval as the person the run acts for, with the id of an action node of the
 /// tree it was shown in and that tree's version; conductor takes the answer from its own copy of
 /// the tree. Approving lets the call leave, queueing the run again once its attempt ended waiting;
-/// rejecting ends the run as rejected, and nothing leaves.
+/// rejecting ends the run as rejected, and nothing leaves. A list is answered whole, in one transaction:
+/// its calls leave one after another but for those taken out, and rejecting it, or taking out every one,
+/// ends the script that asked for them.
 #[utoipa::path(
     post,
     path = "/v1/projects/{project_id}/approvals/{approval_id}/answer",
@@ -156,7 +177,7 @@ async fn read_handler(
         (status = 400, description = "The body is not a tree version and a node.", body = PlatformError),
         (status = 401, description = "No platform token of the project that counts.", body = PlatformError),
         (status = 404, description = "No such approval for the token's person to answer.", body = PlatformError),
-        (status = 409, description = "The approval was answered, expired or cancelled, the version named is not its tree's, or the node is no action of it.", body = PlatformError),
+        (status = 409, description = "The approval was answered, expired or cancelled, the version named is not its tree's, the node is no action of it, `taken_out` names no call of the list, or it is missing for a list or given for one call.", body = PlatformError),
     ),
 )]
 async fn answer_handler(
@@ -169,9 +190,7 @@ async fn answer_handler(
         return refused(&platform, &acting, NOT_FOUND, no_such_approval()).await;
     };
     let sent = match json_body::<AnswerBody>(sent) {
-        Ok(sent) if sent.tree_version > 0 && (1..=NODE_MAX_CHARS).contains(&sent.node.len()) => {
-            sent
-        }
+        Ok(sent) if sent.valid() => sent,
         Ok(_) => {
             let invalid =
                 platform_error(StatusCode::BAD_REQUEST, "the body is not one such request");
@@ -180,7 +199,11 @@ async fn answer_handler(
         Err(invalid) => return refused(&platform, &acting, INVALID, invalid).await,
     };
     let ports = (&platform.governance, &platform.trees, &platform, &platform);
-    let given = (sent.tree_version, sent.node.as_str());
+    let given = Given {
+        version: sent.tree_version,
+        node: &sent.node,
+        taken_out: sent.taken_out.as_deref(),
+    };
     match answer(ports, &acting, &approval, given).await {
         Ok(shown) => body(&approval, shown),
         Err(AnswerError::NotFound) => {
@@ -201,7 +224,8 @@ fn conflict_message(conflict: Conflict) -> &'static str {
         Conflict::Expired => "the approval expired",
         Conflict::Cancelled => "the approval was cancelled",
         Conflict::Version => "the tree version is not the one the approval is shown in",
-        Conflict::Node => "the node is no answer of the approval's tree",
+        Conflict::Node => "the node is no answer of the approval's tree, or no call of its list",
+        Conflict::TakenOut => "a list, and only a list, is approved with the calls taken out of it",
     }
 }
 

@@ -12,8 +12,8 @@ use crate::ids::{ApprovalId, PersonId, ProjectId, RunId, StepId};
 use crate::metering::{Execution, PgMetering, meter_compute, meter_execution, meter_model_tokens};
 use crate::platform::Platform;
 use crate::runs::{
-    PgRuns, RunCall, Step, StepState, call_of, mark_step, person_in, person_of, running_tool,
-    step_of,
+    PgRuns, RunCall, Step, StepState, call_of, mark_step, note_refused, person_in, person_of,
+    running_tool, step_of,
 };
 
 use super::super::ports::{Agents, Allowance, Meter, Metered, RunCheck};
@@ -33,6 +33,10 @@ impl RunCheck for PgRuns {
         run: &RunId,
     ) -> Result<Option<RunCall>, StoreError> {
         call_of(self, project, run).await
+    }
+
+    async fn note_refused(&self, project: &ProjectId, run: &RunId) -> Result<(), StoreError> {
+        note_refused(self, project, run).await
     }
 
     async fn person(

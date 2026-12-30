@@ -14,7 +14,7 @@ use crate::ids::{
     AgentSessionId, ApprovalId, GrantId, PersonId, ProjectId, RevocationId, RunId, StepId,
     VersionId,
 };
-use crate::trees::{InterfaceTree, Shown};
+use crate::trees::{InterfaceTree, Node, Shown};
 
 use super::domain::{
     Approval, ApprovalLifetime, ApprovalState, Approved, Grant, Newest, NotApproved, Scope,
@@ -94,13 +94,13 @@ pub trait GovernanceStore: Sync {
     ) -> impl Future<Output = Result<Option<Kept>, StoreError>> + Send;
 
     /// Opens, as part of `work`, a pending approval of `effect` for the step `step` of `run`,
-    /// answered by `person` within `lifetime`.
+    /// answered by `person` within `lifetime`; one with none is gathered for a list, and waits for that.
     fn open_approval(
         &self,
         work: &mut Work,
         project: &ProjectId,
         of: (&RunId, &StepId),
-        asked: (Option<&PersonId>, ApprovalLifetime, &Value),
+        asked: (Option<&PersonId>, Option<ApprovalLifetime>, &Value),
     ) -> impl Future<Output = Result<ApprovalId, StoreError>> + Send;
 
     /// The approval, if it exists, read as part of `work`; `hold` holds its row until the work
@@ -112,6 +112,24 @@ pub trait GovernanceStore: Sync {
         hold: bool,
     ) -> impl Future<Output = Result<Option<Approval>, StoreError>> + Send;
 
+    /// Puts, as part of `work`, the gathered `approvals` in one new list, in their order, answered within
+    /// `lifetime` from now: the list's id, or `None` when one of them was gathered no more.
+    fn list_approvals(
+        &self,
+        work: &mut Work,
+        approvals: &[&ApprovalId],
+        lifetime: ApprovalLifetime,
+    ) -> impl Future<Output = Result<Option<ApprovalId>, StoreError>> + Send;
+
+    /// The approvals of `list`, each with its id, in the order they are shown, read as part of `work`;
+    /// none when there is no such list. `hold` holds their rows until the work ends.
+    fn listed(
+        &self,
+        work: &mut Work,
+        list: &ApprovalId,
+        hold: bool,
+    ) -> impl Future<Output = Result<Vec<(ApprovalId, Approval)>, StoreError>> + Send;
+
     /// Moves a pending approval to `state`, as part of `work`, with who answered it and with which
     /// node of which version of its tree; false when it was no longer pending.
     fn mark(
@@ -121,7 +139,8 @@ pub trait GovernanceStore: Sync {
         marked: (ApprovalState, Option<(&PersonId, u32, &str)>),
     ) -> impl Future<Output = Result<bool, StoreError>> + Send;
 
-    /// The pending approvals past their lifetime, read as part of `work`.
+    /// The pending approvals past their lifetime, and the lists that hold them, each once, read as part
+    /// of `work`.
     fn due(
         &self,
         work: &mut Work,
@@ -151,7 +170,15 @@ pub trait Trees: Sync {
         shown: Shown,
     ) -> impl Future<Output = Result<InterfaceTree, StoreError>> + Send;
 
-    /// The newest tree shown for `approval`, read as part of `work`.
+    /// Keeps, as part of `work`, `root` as the first tree of the list `list`.
+    fn show_list(
+        &self,
+        work: &mut Work,
+        shown_in: (&ProjectId, &ApprovalId, Option<&AgentSessionId>),
+        root: &Node,
+    ) -> impl Future<Output = Result<InterfaceTree, StoreError>> + Send;
+
+    /// The newest tree shown for `approval`, or for the list of that id, read as part of `work`.
     fn newest(
         &self,
         work: &mut Work,
@@ -191,6 +218,9 @@ pub trait Versions: Sync {
     ) -> impl Future<Output = Result<Option<String>, StoreError>> + Send;
 }
 
+/// A run of a list, the step that waited, and how it ends when it was not approved.
+pub type AnsweredRun<'a> = (&'a RunId, Option<&'a StepId>, Option<NotApproved>);
+
 /// The runs an approval or a revocation moves.
 pub trait RunQueue: Sync {
     /// The person `run` acts for, the only one who answers its approval, read as part of `work`,
@@ -218,6 +248,16 @@ pub trait RunQueue: Sync {
         project: &ProjectId,
         unapproved: (&RunId, Option<&StepId>),
         ended: NotApproved,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send;
+
+    /// Moves, as part of `work`, each run of a list as its answer says, the runs of one group: its step
+    /// leaves, or ends as one not approved. Once every one is moved, the script that started them goes
+    /// on or ends, and each run that ended is recorded.
+    fn answer_list(
+        &self,
+        work: &mut Work,
+        project: &ProjectId,
+        answered: &[AnsweredRun<'_>],
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
 
     /// Fails every waiting or queued run of one of `tools`, with `reason` as its output, and

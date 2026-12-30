@@ -255,17 +255,27 @@ async fn a_call_is_recorded_with_its_requests_sequence() {
     assert_eq!(answer.status, 502);
 }
 
+/// `conductor` out of reach, or failing, may be asked again: the run is not told that it said no.
 #[tokio::test]
-async fn an_unrecorded_call_is_refused_as_declared() {
+async fn a_call_conductor_could_not_record_is_answered_as_one_to_ask_for_again() {
     let (base, _) = fake().await;
-    let egress = Served::start(call_api(ports(NOWHERE, &base)))
-        .await
-        .unwrap();
-    let answer = egress
-        .call(&SEND_CALL, &[], Some(&notes_call()))
-        .await
-        .unwrap();
-    assert_eq!(answer.status, 502);
+    let failing = Router::new().route(
+        "/internal/v1/records",
+        post(|| async { StatusCode::INTERNAL_SERVER_ERROR }),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let broken = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, failing).await });
+    for conductor in [NOWHERE, &broken] {
+        let egress = Served::start(call_api(ports(conductor, &base)))
+            .await
+            .unwrap();
+        let answer = egress
+            .call(&SEND_CALL, &[], Some(&notes_call()))
+            .await
+            .unwrap();
+        assert_eq!(answer.status, 503, "{conductor}");
+    }
 }
 
 /// A call with the longest body the call route lets out, of `\`, which JSON writes in two bytes

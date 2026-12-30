@@ -3,6 +3,7 @@
 //! and the action an answer names. Every value in a tree is data: a text is never markup, and a
 //! fact's value is the JSON that leaves. What a model shows is another tree, in `screen`.
 
+pub mod list;
 pub mod screen;
 
 use std::collections::BTreeMap;
@@ -37,6 +38,22 @@ pub struct InterfaceTree {
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[schemars(rename = "TreeNode", example = serde_json::json!({"kind": "action", "id": "approve", "action": "approve"}))]
 pub enum Node {
+    /// Several calls that change something outside, answered together: which list of how many it is, how
+    /// many calls it holds and how many they all hold. Its children are the tool's description, once,
+    /// each call as an effect, and both answers. Approving it approves every call it holds but those
+    /// the answer takes out, by the ids of their effects. Only the platform makes one.
+    List {
+        id: String,
+        #[schemars(range(min = 1))]
+        number: u32,
+        #[schemars(range(min = 1))]
+        of: u32,
+        #[schemars(range(min = 1))]
+        count: u32,
+        #[schemars(range(min = 1))]
+        total_count: u32,
+        children: Vec<Node>,
+    },
     /// The call a tool asks to make: its tool, the connector and host it reaches, its request, and
     /// whether it changes something outside rather than only reading; its children say the rest.
     Effect {
@@ -170,30 +187,9 @@ pub fn shown_facts(
 /// The tree's root for `shown`: the effect, holding the builder's text, then each fact, then the
 /// two answers.
 pub fn effect_tree(shown: Shown) -> Node {
-    let mut children = Vec::new();
-    if !shown.description.is_empty() {
-        children.push(Node::Text {
-            id: DESCRIPTION.to_owned(),
-            text: shown.description,
-        });
-    }
-    children.extend(
-        shown
-            .facts
-            .into_iter()
-            .map(|(name, travels, value)| Node::Fact {
-                id: format!("fact-{name}"),
-                name,
-                travels,
-                value,
-            }),
-    );
-    children.extend(
-        [Action::Approve, Action::Reject].map(|action| Node::Action {
-            id: action.as_str().to_owned(),
-            action,
-        }),
-    );
+    let mut children: Vec<Node> = described(shown.description).into_iter().collect();
+    children.extend(facts("", shown.facts));
+    children.extend(answers());
     Node::Effect {
         id: EFFECT.to_owned(),
         tool: shown.tool,
@@ -206,13 +202,54 @@ pub fn effect_tree(shown: Shown) -> Node {
     }
 }
 
+/// The text the builder wrote for the tool; an empty one is not shown.
+fn described(text: String) -> Option<Node> {
+    (!text.is_empty()).then(|| Node::Text {
+        id: DESCRIPTION.to_owned(),
+        text,
+    })
+}
+
+/// Each fact of `sent`, with `prefix` before its id.
+fn facts(prefix: &str, sent: Vec<(String, Travel, Value)>) -> impl Iterator<Item = Node> {
+    sent.into_iter()
+        .map(move |(name, travels, value)| Node::Fact {
+            id: format!("{prefix}fact-{name}"),
+            name,
+            travels,
+            value,
+        })
+}
+
+/// The two answers a person may give.
+fn answers() -> [Node; 2] {
+    [Action::Approve, Action::Reject].map(|action| Node::Action {
+        id: action.as_str().to_owned(),
+        action,
+    })
+}
+
 impl Node {
+    /// The id of each call a list holds, in order; none for any other node.
+    pub fn writes(&self) -> Vec<&str> {
+        let Self::List { children, .. } = self else {
+            return Vec::new();
+        };
+        let effects = children.iter().filter_map(|child| match child {
+            Self::Effect { id, .. } => Some(id.as_str()),
+            _ => None,
+        });
+        effects.collect()
+    }
+
     /// The action of the node `id` within this node, itself included; `None` when no action node
     /// has that id.
     pub fn action(&self, id: &str) -> Option<Action> {
         match self {
             Self::Action { id: node, action } if node == id => Some(*action),
-            Self::Effect { children, .. } => children.iter().find_map(|child| child.action(id)),
+            Self::Effect { children, .. } | Self::List { children, .. } => {
+                children.iter().find_map(|child| child.action(id))
+            }
             _ => None,
         }
     }

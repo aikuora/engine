@@ -71,7 +71,8 @@ pub trait ScriptStore: RunStore {
         run: &RunId,
     ) -> impl Future<Output = Result<Option<ScriptAttempt>, StoreError>> + Send;
 
-    /// Where each run the last call of the script `run` started stands, read as part of `work`, which
+    /// Where each run the last call of the script `run` started stands, but one the person took out of its
+    /// list, which ended and stops nothing, read as part of `work`, which
     /// holds them; `None` when `run` is no script.
     fn waited(
         &self,
@@ -80,7 +81,7 @@ pub trait ScriptStore: RunStore {
     ) -> impl Future<Output = Result<Option<Vec<RunState>>, StoreError>> + Send;
 
     /// Fails each run the script `run` started that is still queued or waits, with `reason` as its
-    /// output.
+    /// output, but one whose approved write is still to leave.
     fn fail_unended(
         &self,
         work: &mut Work,
