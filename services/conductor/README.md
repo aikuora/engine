@@ -460,50 +460,51 @@ no I/O to port and only `domain` and `adapters`, and its `mod.rs` is its public 
   served by conductor's client of `vault`
   (`vault.rs`), which credentials uses too.
 - **deploys** owns `version` and `version_artifact`. An upload with a deploy credential of the
-  project adds a version that starts building, numbered one past the last, kept with that
-  credential and the person it names (`deployed_by`), which never change; a credential of another
-  project is not found, since it is looked up inside the path's project. `sandbox` takes the oldest
-  building version, and taking it changes nothing, so a build whose process stopped is handed out
-  again. The build sends the component it compiled, `application/wasm` of at most 64 MiB, which is
-  stored, or replaces the one it sent before, only while the version builds, with the version's
-  row held, so no component replaces an active or refused version's; then its result, whose
-  manifest names the component's SHA-256. The result makes the version active, in one transaction
-  with the version's row held, only if the stored component has that SHA-256; otherwise it answers
-  409 and the version still builds, so it is handed out again. The component of an active version
-  is answered to `sandbox` by its version, for that version's runs. An upload is recorded as
-  deployed, and a build's end as built or refused, in the transaction that keeps it. The manifest it
-  reports is read into the project format: a manifest over `sandbox`'s 262,144 bytes refuses the
-  version naming that limit, even when every field is within its own, an unknown format or field
-  refuses it, naming it, and so do names, hosts, paths or references outside the format's rules or
-  counts over their limits. Its model providers (at most 16, each `anthropic` or `openai`), models
-  (any number, each on a declared provider, its id matching `^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`,
-  its output 1 to 65,536 tokens, 8,192 by default) and agents (at most 16, each with a description of
-  1 to 1,024 characters, instructions of 1 byte to 32 KiB, a declared model and at most 64 declared
-  tools, each with an input schema of at most 16 KiB) are checked so too, each name unique among its
-  kind. An agent with `scripts` offers no tool named `run_script` or as a word Python reserves,
-  since its scripts call each tool as a function; the refusal names the tool. A component has a name
-  of its own that is no kind of part the engine draws, a description and its data's JSON Schema: at
-  most 16 KiB, 16 levels, 16 patterns and 64 formats, only keywords of a closed list, `$ref` not
-  among them, and no object that takes a field it does not name. An agent with components, at most
-  32 of those declared, offers no tool named `show`. A kept manifest, with its text's hash, is
-  measured against what the project's admins approved, the values of every Grant not revoked, for
-  the changes that wait for a project admin: a connector that is new or whose host or credential
-  kind changed, an endpoint that is new or whose method, path, effect or facts changed, and a tool
-  that is new or uses an endpoint it did not use before, counting only the connectors and endpoints
-  some tool uses, since nothing else can be called. What an earlier approval covers carries over, so
-  a deploy that changes nothing approvable waits for no one, and what is removed waits for no one
-  either. A version is `active` once kept; the newest active one is the project's, and its changes
-  are what the governance API answers waiting, with every text the builder deployed, such as a
-  tool's description, as plain JSON data. A model provider waits for no approval, since entering its
-  key is the project admin's consent: the deploy API's answer names each one the version declares
-  with its kind and whether a key is entered for that name and kind, as credentials answers it, who
-  deployed it, and its review as governance answers it: whether the setting requires one, the
-  approvals its changes hold that did not pass them, and how many more they need, none unless it is
-  the newest active version and its changes wait. Interface: the deploy routes, the governance route
-  of the waiting version, `newest_uses` and `newest_uses_in`, its read in another module's
-  transaction, `newest_agent`, an agent of the newest version with its model, provider and the tools
-  it offers, in its order, `kept_component`, the SHA-256 of a version's component, read in another
-  module's transaction, and the work routes for builds, their components and the projects with work.
+  project adds a version that starts building, numbered one past the last, kept with that credential
+  and the person it names (`deployed_by`), which never change; a credential of another project is
+  not found, since it is looked up inside the path's project. `sandbox` takes the oldest building
+  version, and taking it changes nothing, so a build whose process stopped is handed out again. The
+  build sends the component it compiled, `application/wasm` of at most 64 MiB, which is stored, or
+  replaces the one it sent before, only while the version builds, with the version's row held, so no
+  component replaces an active or refused version's; then its result, whose manifest names the
+  component's SHA-256. The result makes the version active, in one transaction with the version's
+  row held, only if the stored component has that SHA-256; otherwise it answers 409 and the version
+  still builds, so it is handed out again. The component of an active version is answered to
+  `sandbox` by its version, for that version's runs. An upload is recorded as deployed, and a
+  build's end as built or refused, in the transaction that keeps it. The manifest it reports is read
+  into the project format: a manifest over `sandbox`'s 262,144 bytes refuses the version naming that
+  limit, even when every field is within its own, an unknown format or field refuses it, naming it,
+  and so do names, hosts, paths or references outside the format's rules or counts over their
+  limits. Its model providers (at most 16, each `anthropic` or `openai`), models (any number, each
+  on a declared provider, its id matching `^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`, its output 1 to
+  65,536 tokens, 8,192 by default) and agents (at most 16, each with a description of 1 to 1,024
+  characters, instructions of 1 byte to 32 KiB, a declared model and at most 64 declared tools, each
+  with an input schema of at most 16 KiB) are checked so too, each name unique among its kind. An
+  agent with `scripts` offers no tool named `run_script` or as a word Python reserves, since its
+  scripts call each tool as a function; the refusal names the tool. A component has a name of its
+  own that is no kind of part the engine draws, a description and its data's JSON Schema: at most 16
+  KiB, 16 levels, 16 patterns and 64 formats, only keywords of a closed list, `$ref` not among them,
+  and nothing that takes a datum it does not declare: an object with fields it does not name, a list
+  without `items` or a value without a type. An agent with components, at most 32 of those declared,
+  offers no tool named `show`. A kept manifest, with its text's hash, is measured against what the
+  project's admins approved, the values of every Grant not revoked, for the changes that wait for a
+  project admin: a connector that is new or whose host or credential kind changed, an endpoint that
+  is new or whose method, path, effect or facts changed, and a tool that is new or uses an endpoint
+  it did not use before, counting only the connectors and endpoints some tool uses, since nothing
+  else can be called. What an earlier approval covers carries over, so a deploy that changes nothing
+  approvable waits for no one, and what is removed waits for no one either. A version is `active`
+  once kept; the newest active one is the project's, and its changes are what the governance API
+  answers waiting, with every text the builder deployed, such as a tool's description, as plain JSON
+  data. A model provider waits for no approval, since entering its key is the project admin's
+  consent: the deploy API's answer names each one the version declares with its kind and whether a
+  key is entered for that name and kind, as credentials answers it, who deployed it, and its review
+  as governance answers it: whether the setting requires one, the approvals its changes hold that
+  did not pass them, and how many more they need, none unless it is the newest active version and
+  its changes wait. Interface: the deploy routes, the governance route of the waiting version,
+  `newest_uses` and `newest_uses_in`, its read in another module's transaction, `newest_agent`, an
+  agent of the newest version with its model, provider and the tools it offers, in its order,
+  `kept_component`, the SHA-256 of a version's component, read in another module's transaction, and
+  the work routes for builds, their components and the projects with work.
 - **identity** owns `person`, `sign_in`, `governance_token` and `act`. A sign-in starts at one of
   the project's providers whose client secret is stored: `egress` answers the provider's
   authorization endpoint and key set, and a provider it answers without an authorization endpoint,
