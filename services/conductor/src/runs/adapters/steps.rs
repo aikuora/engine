@@ -132,13 +132,19 @@ pub async fn save(
     StepId::parse(&id).map_err(|error| unknown(&error.0))
 }
 
-/// Notes the approval `step` waits for.
+/// Notes the approval `step` waits for. Its run is no longer in the list of an earlier write.
 pub async fn wait_for(
     work: &mut Work,
     step: &StepId,
     approval: &ApprovalId,
 ) -> Result<(), StoreError> {
-    sqlx::query("UPDATE step SET approval_id = $2::uuid WHERE id = $1::uuid")
+    sqlx::query(
+        "WITH waits AS (
+             UPDATE step SET approval_id = $2::uuid WHERE id = $1::uuid RETURNING project_id, run_id)
+         UPDATE run SET list_id = NULL FROM waits
+         WHERE (run.project_id, run.id) = (waits.project_id, waits.run_id)
+           AND run.list_id IS NOT NULL",
+    )
         .bind(step.as_str())
         .bind(approval.as_str())
         .execute(work.connection())

@@ -8,11 +8,11 @@
 use crate::database::{StoreError, Work};
 use crate::deploys::{PgDeploys, kept_component};
 use crate::governance::{
-    DecideError, Decided, Opened, Opening, ToolName, cancel_approvals, decide, open_approval,
-    record_opened,
+    DecideError, Decided, Gathered, MadeList, Opened, Opening, ToolName, cancel_approvals, decide,
+    gather_approval, make_lists, open_approval, record_opened,
 };
 use crate::identity::{ActingError, Caller};
-use crate::ids::{PersonId, ProjectId, RunId, StepId, VersionId};
+use crate::ids::{AgentSessionId, ApprovalId, PersonId, ProjectId, RunId, StepId, VersionId};
 use crate::platform::Platform;
 use crate::record::{
     EntryKind, Refused, call_facts, record_attempt, record_call_refused, record_caller_refused,
@@ -36,6 +36,25 @@ impl Governor for Platform {
     ) -> Result<Opened, StoreError> {
         let stores = (&self.governance, &self.deploys, &self.trees);
         open_approval(stores, work, project, (opening, self.approvals)).await
+    }
+
+    async fn gather_approval(
+        &self,
+        work: &mut Work,
+        project: &ProjectId,
+        opening: Opening<'_>,
+    ) -> Result<ApprovalId, StoreError> {
+        gather_approval(&self.governance, work, project, opening).await
+    }
+
+    async fn make_lists(
+        &self,
+        work: &mut Work,
+        shown_in: (&ProjectId, Option<&AgentSessionId>),
+        writes: Vec<Gathered>,
+    ) -> Result<Vec<MadeList>, StoreError> {
+        let stores = (&self.governance, &self.deploys, &self.trees);
+        make_lists(stores, work, shown_in, (writes, self.approvals)).await
     }
 
     async fn record_opened(

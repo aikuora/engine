@@ -226,13 +226,15 @@ no I/O to port and only `domain` and `adapters`, and its `mod.rs` is its public 
   whose children are the tool's description as a `text` node, when it has one, each fact as a
   `fact` node (its name, where it travels and its value as JSON, the very canonical text the record
   route checks and `egress` sends), and the `approve` and `reject` `action` nodes. Every node has an
-  id and one of those four kinds, and no field another kind has, so nothing in a tree is markup.
+  id and one of five kinds, and no field another kind has, so nothing in a tree is markup. The fifth kind,
+  `list`, is the root of a [list](#lists-of-writes), whose children are several such effects.
   A tree is kept as the JSON text it was shown as, never as `jsonb`, so a fact's number comes back
   as it leaves, with the session that showed it, if one did. A [screen](#screens) is another kind of row, with its
   session, its step, its A2UI message and its text form, and no approval. An approval's types are its tree's schema: the
   platform API's tree schemas come from them through schemars, converted for utoipa with no
   keyword lost, which a test checks. Neither the model nor a tool writes an approval's tree; only governance
-  shows one, as it opens an approval. Interface: `InterfaceTree`, `PgTrees`, `show_tree`,
+  shows one, as it opens an approval or makes a list. Interface: `InterfaceTree`, `PgTrees`, `show_tree`,
+  `list_trees`, `show_list`,
   `newest_tree`, `Shown`, `shown_facts`, `Travel` and `Action`; and, for screens, `check_screen`,
   `message`, `text`, `cut`, `keep_screen` and `screens`.
 - **runs** owns `run` and `step`. A run keeps its tool and input, no longer an endpoint, its version, the
@@ -829,7 +831,8 @@ session step; `sandbox` is handed it only when it names the component its script
   a place, skips one, or ends with fewer calls. One whose component is not to be had, or no longer
   runs, ends failed with the output `engine_changed`.
 - **Once a script ended**, a run it started that is still queued fails, and one still running makes no
-  more calls. When its own attempt ended it, by failing for one, a run that waits fails too, and its
+  more calls. A run whose write was approved in a [list](#lists-of-writes) is spared: it leaves that write,
+  and makes no other call. When its own attempt ended it, by failing for one, a run that waits fails too, and its
   approval is cancelled.
 
 Every record entry of a script's run and of the runs it started names the script's SHA-256, and each
@@ -850,18 +853,55 @@ are a group, and this happens with it:
    saved in one transaction, or none is.
 3. The runs go on by themselves. One that ends or waits holds the rows of its whole group first, so of two
    that end at once the second sees the first.
-4. The script goes on once every run of the group ended. A run that failed stops no other.
-5. It is told how each input ended, in the order it gave them.
+4. The writes that wait are shown in [lists](#lists-of-writes) once no run of the group is queued or running.
+5. The script goes on once every run of the group ended. A run that failed stops no other.
+6. It is told how each input ended, in the order it gave them.
 
 | State | What happened with the input |
 |---|---|
 | `done` | The tool returned |
+| `taken_out` | The person took its write out of the list, so it was not sent |
 | `refused` | The engine refused it, or a call of it, so that call was not sent |
 | `failed` | The tool failed |
 | `uncertain` | Its call was sent, and no answer is known |
 | `diverged` | Run again, it asked for something else than the first time |
 
 The state comes from what `conductor` saved of the run, never from what the tool said.
+
+### Lists of writes
+
+The writes of one `together` are approved in lists, so a person answers once for many. Each write keeps its
+own approval, step and exact effect. A list is only how they are shown and answered.
+
+1. The approval of a write of a group is gathered. Nobody is shown it, no answer is taken and it does not
+   expire.
+2. Once no run of the group is queued or running, the gathered writes become lists in that same transaction.
+   So no list grows after a person saw it.
+3. Each list is one tree and one `tool_waiting` event of the session, whose `approval_id` is the list's id. Its
+   lifetime starts there.
+4. The person reads and answers it by that id, on the routes of any approval. The id of an approval in a list
+   answers `404`.
+5. One transaction holds the runs of the group, then the approvals of the list, and answers every one.
+6. The approved writes leave one after another, in the order of the list. Each starts once the run before it
+   ended.
+
+| What a list holds | Its limit |
+|---|---|
+| Writes of one endpoint, for one person | 50; the rest go in the next list |
+| Its tree, as JSON | 384 KiB; the rest go in the next list |
+
+Each list says which one it is and of how many, how many writes it holds and how many they all hold.
+
+| Answer | What it does |
+|---|---|
+| `approve` with `taken_out` | The writes named by their ids do not leave; the others do |
+| `approve` with every write in `taken_out` | The same as `reject` |
+| `approve` with no `taken_out` | Refused with `409`: who sends it cannot show a list |
+| `reject` | Nothing of it leaves, and the script ends |
+| None before it expires | The same as `reject`, and the script ends `expired` |
+
+A no ends the script. The lists not answered yet are cancelled. The writes approved before in another list still
+leave, since the person said yes to them.
 
 ## Contracts
 
@@ -1071,7 +1111,8 @@ erDiagram
   before runs kept their version names the newest active one made before it), the person it acts
   for (none for a run made before runs kept people), and the agent session and session step that
   started it, if one did, unique per session, and its time in `sandbox` over its attempts; the
-  endpoint columns of earlier runs stay, and new runs leave them empty.
+  endpoint columns of earlier runs stay, and new runs leave them empty. One a script started in a
+  `together` names where its group starts, the list its last write is in, and whether the person took it out.
 - **step:** a call of a run, unique per run and sequence, at most 16: its connector, endpoint,
   method and path, its facts in canonical form, how it was first decided (`send` or `wait`), the
   approval it waits on, and its state (`allowed`, `waiting`, `sent`, `answered`, `uncertain`,
@@ -1082,9 +1123,10 @@ erDiagram
   `approved`, `rejected`, `expired` or `cancelled`), when it expires, and once answered, when, by
   whom, with which version of its tree and which node. An approval pending before people answered
   approvals names its run's person, expires a day after the migration, and is shown in no tree, so
-  no one reads or answers it and it expires.
-- **interface_tree:** each tree an approval was shown in: its version, unique per approval, from
-  1, its nodes as the JSON text shown, and the session that showed it, if one did. `aikuora_conductor`
+  no one reads or answers it and it expires. One of a [list](#lists-of-writes) is `gathering` until the list is
+  made, and then names the list and its place there, unique per list.
+- **interface_tree:** each tree an approval or a list was shown in: its version, unique per approval and per
+  list, from 1, its nodes as the JSON text shown, and the session that showed it, if one did. `aikuora_conductor`
   may only read and add rows.
 - **record_entry, record_content:** what happened, and its content apart. An entry names its run,
   the person who acted, and the revocation it is about or that caused it, when it has them; a run's

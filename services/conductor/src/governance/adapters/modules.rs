@@ -15,19 +15,38 @@ use crate::record::{
     Answered, Change, EntryKind, Refused, record_act, record_answer, record_caller_refused,
     record_change, record_event_in, record_failed_runs, record_refused, settled,
 };
-use crate::runs::{RunState, allow_step, end_step, fail, failed_of, hold_person};
+use crate::runs::{
+    RunState, StepAnswer, allow_step, answer_runs, end_step, fail, failed_of, hold_person,
+};
 use crate::tenancy::{PgTenancy, project_admins};
-use crate::trees::{InterfaceTree, PgTrees, Shown, newest_tree, show_tree};
+use crate::trees::{InterfaceTree, Node, PgTrees, Shown, newest_tree, show_list, show_tree};
 
 use super::super::application::cancel_approvals;
 use super::super::domain::{ApprovalState, Newest, NotApproved, ReviewRefusal, Scope, ToolName};
 use super::super::ports::{
-    Admins, Answer, ApprovalRecorder, ReviewRecorder, RunQueue, Trees, Versions,
+    Admins, Answer, AnsweredRun, ApprovalRecorder, ReviewRecorder, RunQueue, Trees, Versions,
 };
 
 /// How the record keeps the review setting's value: `on` while it requires a review.
 fn setting_outcome(required: bool) -> &'static str {
     if required { "on" } else { "off" }
+}
+
+impl Platform {
+    /// Cancels, as part of `work`, the approvals of the runs of `ended` that failed, and records each end.
+    async fn ended(
+        &self,
+        work: &mut Work,
+        project: &ProjectId,
+        ended: &[(RunId, RunState)],
+    ) -> Result<(), StoreError> {
+        cancel_approvals(&self.governance, work, &failed_of(ended)).await?;
+        for (run, state) in ended {
+            let finished = (run, EntryKind::RunFinished);
+            record_event_in(&self.record, work, project, finished, Some(state.as_str())).await?;
+        }
+        Ok(())
+    }
 }
 
 impl RunQueue for Platform {
@@ -51,17 +70,27 @@ impl RunQueue for Platform {
         ended: NotApproved,
     ) -> Result<(), StoreError> {
         let state = match ended {
-            NotApproved::Rejected => RunState::Rejected,
+            NotApproved::Rejected | NotApproved::TakenOut => RunState::Rejected,
             NotApproved::Expired => RunState::Expired,
         };
-        let stores = (&self.runs, self.sessions.as_ref());
+        let stores = (&self.runs, self.sessions.as_ref(), self);
         let ended = end_step(stores, work, project, unapproved, state).await?;
-        cancel_approvals(&self.governance, work, &failed_of(&ended)).await?;
-        for (run, state) in &ended {
-            let finished = (run, EntryKind::RunFinished);
-            record_event_in(&self.record, work, project, finished, Some(state.as_str())).await?;
-        }
-        Ok(())
+        self.ended(work, project, &ended).await
+    }
+
+    async fn answer_list(
+        &self,
+        work: &mut Work,
+        project: &ProjectId,
+        answered: &[AnsweredRun<'_>],
+    ) -> Result<(), StoreError> {
+        let answered: Vec<_> = answered
+            .iter()
+            .map(|(run, step, ends)| (*run, *step, step_answer(*ends)))
+            .collect();
+        let stores = (&self.runs, self.sessions.as_ref(), self);
+        let ended = answer_runs(stores, work, project, &answered).await?;
+        self.ended(work, project, &ended).await
     }
 
     async fn fail(
@@ -83,6 +112,15 @@ impl Trees for PgTrees {
         shown: Shown,
     ) -> Result<InterfaceTree, StoreError> {
         show_tree(self, work, shown_in, shown).await
+    }
+
+    async fn show_list(
+        &self,
+        work: &mut Work,
+        shown_in: (&ProjectId, &ApprovalId, Option<&AgentSessionId>),
+        root: &Node,
+    ) -> Result<InterfaceTree, StoreError> {
+        show_list(self, work, shown_in, root).await
     }
 
     async fn newest(
@@ -240,6 +278,16 @@ impl ReviewRecorder for Platform {
 impl Admins for PgTenancy {
     async fn project_admins(&self, project: &ProjectId) -> Result<u32, StoreError> {
         project_admins(self, project).await
+    }
+}
+
+/// What a run is told of the answer of its step, which was not approved when it `ends`.
+fn step_answer(ends: Option<NotApproved>) -> StepAnswer {
+    match ends {
+        None => StepAnswer::Approved,
+        Some(NotApproved::Rejected) => StepAnswer::Rejected,
+        Some(NotApproved::TakenOut) => StepAnswer::TakenOut,
+        Some(NotApproved::Expired) => StepAnswer::Expired,
     }
 }
 

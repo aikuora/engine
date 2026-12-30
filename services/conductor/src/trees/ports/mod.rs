@@ -26,17 +26,24 @@ pub trait DataCheck: Send + 'static {
     fn fits(&self, component: &Component, data: &Value) -> Result<(), String>;
 }
 
+/// What a tree is shown for: one approval, or a list of them, by the list's id.
+#[derive(Debug, Clone, Copy)]
+pub enum ShownFor<'a> {
+    One(&'a ApprovalId),
+    List(&'a ApprovalId),
+}
+
 pub trait TreeStore: Sync {
-    /// Keeps, as part of `work`, `root` as the version `version` of the tree shown for `approval`,
-    /// in `session` when a session shows it: the tree as kept, with its id.
+    /// Keeps, as part of `work`, `root` as the version `version` of the tree shown for an approval
+    /// or a list, in `session` when a session shows it: the tree as kept, with its id.
     fn keep(
         &self,
         work: &mut Work,
-        shown_in: (&ProjectId, &ApprovalId, Option<&AgentSessionId>),
+        shown_in: (&ProjectId, ShownFor<'_>, Option<&AgentSessionId>),
         tree: (u32, &Node),
     ) -> impl Future<Output = Result<InterfaceTree, StoreError>> + Send;
 
-    /// The newest version of the tree shown for `approval`, read as part of `work`.
+    /// The newest version of the tree shown for `approval`, or for the list of that id, read as part of `work`.
     fn newest(
         &self,
         work: &mut Work,

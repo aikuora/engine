@@ -165,7 +165,8 @@ fn facts_reason(error: FactsError) -> &'static str {
 }
 
 /// Decides the call of `sequence` with `facts` and its `canonical` facts in one transaction that
-/// holds its run's row while the run is running, saving it the first time.
+/// holds its run's row while the run is running, saving it the first time. A run whose script ended still
+/// leaves the write that was approved, and saves no other.
 async fn decide_held(
     ports: Deciders<'_, impl RunStore, impl CallChecks, impl Governor>,
     (project, run): (&ProjectId, &RunId),
@@ -177,6 +178,9 @@ async fn decide_held(
         return Ok(Decided::Refused(Refusal::NotRunning));
     };
     let steps = store.step_at(&mut work, run, call.0).await?;
+    if held.script_ended && steps.saved.is_none() {
+        return Ok(Decided::Refused(Refusal::NotRunning));
+    }
     let decided = follow(ports, &mut work, (project, run, &held), &steps, call).await?;
     work.commit().await?;
     Ok(decided)
@@ -213,7 +217,8 @@ async fn follow(
 /// Saves the call of `sequence` as the run's next step, decided `decision`, as part of `work`: a
 /// read is sent, and a write waits for an approval opened for it, which the session whose step
 /// started the run is told of, with the tree it is shown in, and which is recorded last, once the
-/// session's row is held.
+/// session's row is held. The write of a run of a group is told to nobody yet: it is shown with the others
+/// once none of them runs.
 async fn save(
     (store, governor, sessions): (&impl RunStore, &impl Governor, &dyn Sessions),
     work: &mut Work,
@@ -243,8 +248,28 @@ async fn save(
         facts: canonical,
         effect: &effect,
     };
+    let ports = (store, governor, sessions);
+    open(ports, work, (project, held, sequence), opening).await?;
+    let opened = (run, &step, held.person.as_ref());
+    governor.record_opened(work, project, opened).await?;
+    Ok(Decided::Wait)
+}
+
+/// Opens, as part of `work`, the approval of the call of `sequence` as `opening` says, which the session
+/// that started its run is told of; one of a group is only gathered, and told to nobody yet.
+async fn open(
+    (store, governor, sessions): (&impl RunStore, &impl Governor, &dyn Sessions),
+    work: &mut Work,
+    (project, held, sequence): (&ProjectId, &Held, u32),
+    opening: Opening<'_>,
+) -> Result<(), StoreError> {
+    let step = opening.step;
+    if held.grouped {
+        let approval = governor.gather_approval(work, project, opening).await?;
+        return store.wait_for(work, step, &approval).await;
+    }
     let opened = governor.open_approval(work, project, opening).await?;
-    store.wait_for(work, &step, &opened.approval).await?;
+    store.wait_for(work, step, &opened.approval).await?;
     if let Some((session, session_step)) = &held.session {
         let place = held.place(sequence);
         let waits = (place.as_str(), &opened.approval, &opened.tree);
@@ -252,9 +277,7 @@ async fn save(
             .run_waits(work, project, (session, session_step), waits)
             .await?;
     }
-    let opened = (run, &step, held.person.as_ref());
-    governor.record_opened(work, project, opened).await?;
-    Ok(Decided::Wait)
+    Ok(())
 }
 
 /// The call `facts` decide let out as `step`.

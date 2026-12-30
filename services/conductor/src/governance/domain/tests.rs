@@ -13,6 +13,7 @@ fn pending() -> Approval {
         person: None,
         state: ApprovalState::Pending,
         past: false,
+        alone: true,
         answered: None,
     }
 }

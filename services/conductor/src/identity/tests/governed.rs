@@ -340,6 +340,22 @@ impl Platformed {
         self.send(call.with_token(token)).await
     }
 
+    /// Answers the list `list`, as `answer_as` does, with the writes `out` taken out, when given.
+    pub async fn answer_list_as(
+        &self,
+        token: &str,
+        list: &str,
+        (version, node, out): (u64, &str, Option<&[&str]>),
+    ) -> Answer {
+        let path = "/v1/projects/{project_id}/approvals/{approval_id}/answer";
+        let mut body = json!({"tree_version": version, "node": node});
+        if let Some(out) = out {
+            body["taken_out"] = json!(out);
+        }
+        let call = Call::new("POST", path, &[&self.project, list]).json(&body);
+        self.send(call.with_token(token)).await
+    }
+
     /// The component conductor answers for `version`, as `sandbox` reads it: its status and bytes.
     pub async fn version_component(&self, version: &str) -> Answer {
         let path = "/internal/v1/projects/{project_id}/versions/{version_id}/component";

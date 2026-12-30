@@ -91,6 +91,15 @@ pub enum StepState {
 }
 
 impl StepState {
+    /// Where a step whose run ends in `ended`, for it was not approved, ends.
+    pub fn unapproved(ended: RunState) -> Self {
+        if ended == RunState::Rejected {
+            Self::Rejected
+        } else {
+            Self::Expired
+        }
+    }
+
     pub fn parse(text: &str) -> Option<Self> {
         match text {
             "allowed" => Some(Self::Allowed),

@@ -15,6 +15,8 @@ use super::{Agents, agents_platform, agents_platform_of, chooses, says};
 
 mod attacks;
 mod endings;
+mod list_attacks;
+mod lists;
 mod together;
 
 /// The component of the engine that runs these scripts, and one of another build of it.

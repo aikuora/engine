@@ -2,8 +2,11 @@
 //! approving a version's changes, revoking a Grant, in `approvals`, opening, showing, answering and
 //! expiring the approval of a step's exact effect, and, in `reviews`, the review setting.
 
+mod answer_lists;
 mod approvals;
 mod changes;
+mod describe_calls;
+mod make_lists;
 mod reviews;
 mod revocations;
 
@@ -14,6 +17,7 @@ pub use approvals::{
 pub use changes::{
     Called, ChangesRefusal, GrantView, approve_changes, approved, called, grants, tools_through,
 };
+pub use make_lists::{MadeList, gather_approval, make_lists};
 pub use reviews::{ReviewError, review_setting, set_review, version_review};
 pub use revocations::{RevokeRefusal, revocation, revoke};
 

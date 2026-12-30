@@ -16,12 +16,14 @@ pub use adapters::console::router as governance_router;
 pub use adapters::http::router as platform_router;
 pub use adapters::postgres::{PgGovernance, approvals_of, endpoint_of};
 pub use adapters::sweep::serve_expiry;
+#[cfg(test)]
+pub use adapters::sweep::sweep_approvals;
 pub use application::{
-    Called, ChangesRefusal, DecideError, Opened, Opening, ReviewError, approval_answer,
-    approve_changes, approved, called, cancel_approvals, decide, open_approval, record_opened,
-    set_review, tools_through, version_review,
+    Called, ChangesRefusal, DecideError, MadeList, Opened, Opening, ReviewError, approval_answer,
+    approve_changes, approved, called, cancel_approvals, decide, gather_approval, make_lists,
+    open_approval, record_opened, set_review, tools_through, version_review,
 };
 pub use domain::{
-    ApprovalLifetime, ApprovalState, Approved, Decided, Effect, Endpoint, Method, Newest, Passing,
-    Review, ReviewRefusal, Scope, Standing, TOOL_NAME_MAX, ToolName, Use,
+    ApprovalLifetime, ApprovalState, Approved, Decided, Effect, Endpoint, Gathered, Method, Newest,
+    Passing, Review, ReviewRefusal, Scope, Standing, TOOL_NAME_MAX, ToolName, Use,
 };

@@ -4,6 +4,9 @@
 
 use protocol::{SCRIPT_CALLS_MAX, SCRIPT_INPUT_MAX_BYTES};
 
+use crate::governance::Gathered;
+use crate::ids::AgentSessionId;
+
 use super::{AskedTool, HeldScript, RunState, ToolRefusal};
 
 /// What a script calls to use a tool with many inputs.
@@ -44,13 +47,27 @@ impl<'a> AskedTogether<'a> {
     }
 }
 
-/// An input as it was kept: the run it started, with where it stands, its output, whether the engine
-/// refused a call of it, and whether one was sent whose answer is not known; or why it started none.
+/// The runs a script started in groups, once one of them stopped running: where the script stands, the
+/// session step that started it, if one did, whether a run of them still goes on, how the first the person
+/// did not approve ended, if one did, and the writes that wait to be shown, in order. It is read from what
+/// was saved alone, since a script that starts again has not asked for its calls again yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AtRest {
+    pub script: RunState,
+    pub session: Option<(AgentSessionId, String)>,
+    pub going: bool,
+    pub unapproved: Option<RunState>,
+    pub writes: Vec<Gathered>,
+}
+
+/// An input as it was kept: the run it started, with where it stands, its output, whether the person took
+/// it out of its list, whether the engine refused a call of it, and whether one was sent whose answer is not known; or why it started none.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KeptInput {
     Started {
         state: RunState,
         output: String,
+        taken_out: bool,
         refused: bool,
         unknown: bool,
     },
@@ -84,6 +101,7 @@ pub enum InputOutcome {
 /// How a run that gave no output to use ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotDone {
+    TakenOut,
     Refused,
     Failed,
     Uncertain,
@@ -93,6 +111,7 @@ pub enum NotDone {
 impl NotDone {
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::TakenOut => "taken_out",
             Self::Refused => "refused",
             Self::Failed => "failed",
             Self::Uncertain => "uncertain",
@@ -140,7 +159,7 @@ impl HeldTogether {
 fn at_rest(kept: &[&KeptInput]) -> TogetherAnswer {
     let stands = |states: &[RunState]| {
         kept.iter()
-            .any(|kept| matches!(kept, KeptInput::Started { state, .. } if states.contains(state)))
+            .any(|kept| matches!(kept, KeptInput::Started { state, taken_out: false, .. } if states.contains(state)))
     };
     if stands(&[RunState::Queued, RunState::Running]) {
         return TogetherAnswer::Going;
@@ -158,10 +177,16 @@ impl KeptInput {
         let (state, output, refused, unknown) = match self {
             Self::Refused(refusal) => return InputOutcome::Refused(*refusal),
             Self::Started {
+                taken_out: true,
+                output,
+                ..
+            } => return InputOutcome::Not(NotDone::TakenOut, output.clone()),
+            Self::Started {
                 state,
                 output,
                 refused,
                 unknown,
+                ..
             } => (*state, output.clone(), *refused, *unknown),
         };
         let not = match state {
@@ -196,6 +221,7 @@ mod tests {
         let kept = KeptInput::Started {
             state,
             output: "out".to_owned(),
+            taken_out: false,
             refused,
             unknown,
         };
@@ -256,6 +282,29 @@ mod tests {
                 InputOutcome::Refused(ToolRefusal::NoGrant),
             ]))
         );
+    }
+
+    /// One the person took out of its list ended, and is no answer to the rest.
+    #[test]
+    fn one_taken_out_is_told_so_and_stops_no_other() {
+        let mut out = started(RunState::Rejected, (false, false));
+        let KeptInput::Started { taken_out, .. } = &mut out.kept else {
+            unreachable!()
+        };
+        *taken_out = true;
+        let answered = |other| {
+            let saved = vec![Some(out.clone()), Some(started(other, (false, false)))];
+            held(0, saved).answer(1)
+        };
+        assert_eq!(
+            answered(RunState::Succeeded),
+            Some(TogetherAnswer::Returned(vec![
+                InputOutcome::Not(NotDone::TakenOut, "out".to_owned()),
+                InputOutcome::Done("out".to_owned()),
+            ]))
+        );
+        assert_eq!(answered(RunState::Queued), Some(TogetherAnswer::Going));
+        assert_eq!(answered(RunState::Rejected), Some(TogetherAnswer::Wait));
     }
 
     #[test]

@@ -4,13 +4,16 @@
 //! in `attempts`, how each attempt ends and the approval that lets a waiting step leave, and in
 //! `scripts`, an agent's script and the runs it starts.
 
+mod answer_runs;
 mod ask_together;
 mod attempts;
 mod calls;
 mod hold_runs;
+mod list_writes;
 mod scripts;
 mod take_back_runs;
 
+pub use answer_runs::{StepAnswer, answer_runs};
 pub use ask_together::ask_together;
 pub use attempts::{FinishError, allow_step, end_step, failed_of, finish_run, hold_person};
 pub use calls::{AskError, Asked, Decided, ask_call, mark_step, refuse_over_limits, step_of};
@@ -29,7 +32,9 @@ use crate::identity::{ActingError, Caller};
 use crate::ids::{AgentSessionId, PersonId, ProjectId, RunId};
 
 use super::domain::{Ended, HandedOut, RunCall, RunState, SessionRun, ToolCallView};
-use super::ports::{Components, Governor, NewRun, RunRecorder, RunStore, ScriptStore, Sessions};
+use super::ports::{
+    Components, Governor, NewRun, RunGroups, RunRecorder, RunStore, ScriptStore, Sessions,
+};
 
 /// A tool call accepted: its run, and where it stands.
 #[derive(Debug)]
@@ -205,21 +210,24 @@ pub async fn hand_out_work(
     }))
 }
 
+/// What moves a run and what waits for it: where runs are kept, the sessions told, and governance.
+pub(super) type Moving<'a, S, G> = (&'a S, &'a dyn Sessions, &'a G);
+
 /// Tells what started `ended`, its session or its script, if either did, as part of `work`: each
 /// other run that ended with it, the script first.
 pub(super) async fn tell(
-    (store, sessions): (&impl ScriptStore, &dyn Sessions),
+    ports: Moving<'_, impl RunGroups, impl Governor>,
     work: &mut Work,
     project: &ProjectId,
     ended: &Ended,
 ) -> Result<Vec<(RunId, RunState)>, StoreError> {
     if let Some((session, step)) = &ended.session {
-        sessions.run_ended(work, project, (session, step)).await?;
+        ports.1.run_ended(work, project, (session, step)).await?;
     }
     let Some(script) = &ended.parent else {
         return Ok(Vec::new());
     };
-    scripts::goes_on((store, sessions), work, project, script).await
+    scripts::goes_on(ports, work, project, script).await
 }
 
 /// The tool call `run`, only to the person it acts for, read in a work that first checks
@@ -286,7 +294,7 @@ pub async fn call_of(
 /// approval of one is cancelled, in the same transaction. Running runs are left to end, their
 /// calls refused.
 pub async fn fail(
-    (store, sessions, governor): (&impl ScriptStore, &dyn Sessions, &impl Governor),
+    (store, sessions, governor): Moving<'_, impl RunGroups, impl Governor>,
     project: &ProjectId,
     tools: &[ToolName],
     reason: &str,
@@ -296,7 +304,7 @@ pub async fn fail(
         .fail_unstarted(&mut work, (project, tools), reason)
         .await?;
     for ended in &failed {
-        tell((store, sessions), &mut work, project, ended).await?;
+        tell((store, sessions, governor), &mut work, project, ended).await?;
     }
     let failed: Vec<RunId> = failed.into_iter().map(|ended| ended.run).collect();
     governor.cancel_approvals(&mut work, &failed).await?;
