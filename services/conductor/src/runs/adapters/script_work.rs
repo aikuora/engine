@@ -44,7 +44,7 @@ pub fn script_body(script: HandedScript) -> protocol::ScriptWork {
 }
 
 /// Why a refused `tool` did not run, as its script reads it.
-fn told(refusal: ToolRefusal, tool: &str) -> String {
+pub(super) fn told(refusal: ToolRefusal, tool: &str) -> String {
     let tool: String = tool.chars().take(64).collect();
     match refusal {
         ToolRefusal::NotOffered => format!("{tool} is not a tool of this agent"),
@@ -57,7 +57,7 @@ fn told(refusal: ToolRefusal, tool: &str) -> String {
 }
 
 /// `output` when it is JSON, or the JSON text that says it, since a script reads JSON.
-fn as_json(output: String) -> String {
+pub(super) fn as_json(output: String) -> String {
     match serde_json::from_str::<IgnoredAny>(&output) {
         Ok(_) => output,
         Err(_) => Value::String(output).to_string(),
@@ -192,11 +192,11 @@ async fn component_handler(
 }
 
 /// The project and run a path names, when both are ids.
-fn ids(project: &str, run: &str) -> Option<(ProjectId, RunId)> {
+pub(super) fn ids(project: &str, run: &str) -> Option<(ProjectId, RunId)> {
     Some((ProjectId::parse(project).ok()?, RunId::parse(run).ok()?))
 }
 
-fn conflict(refusal: &ScriptError) -> Response {
+pub(super) fn conflict(refusal: &ScriptError) -> Response {
     match refusal {
         ScriptError::Store(_) => internal(),
         refused => error(StatusCode::CONFLICT, refused.to_string()),

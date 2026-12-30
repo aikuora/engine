@@ -8,8 +8,8 @@ use tokio::sync::Notify;
 use tokio::sync::futures::Notified;
 
 use super::domain::{
-    Answer, Asked, AskedTool, Decision, Finished, Handed, Request, Script, ScriptRun, ToolDecision,
-    ToolRun, Work,
+    Answer, Asked, AskedTogether, AskedTool, Decision, Finished, Handed, Request, Script,
+    ScriptRun, ToolDecision, ToolRun, Work,
 };
 
 /// Why a port could not do its part.
@@ -76,6 +76,14 @@ pub trait ScriptCalls: Clone + Send + Sync + 'static {
         &self,
         run_id: &str,
         asked: &AskedTool,
+    ) -> impl Future<Output = Result<ToolDecision, NotAsked>> + Send;
+
+    /// What `conductor` answers a tool asked for with many inputs at once: once the run of each ended,
+    /// how each did, as a JSON list in the order of the inputs.
+    fn ask_together(
+        &self,
+        run_id: &str,
+        asked: &AskedTogether,
     ) -> impl Future<Output = Result<ToolDecision, NotAsked>> + Send;
 }
 

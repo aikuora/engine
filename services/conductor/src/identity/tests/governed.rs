@@ -493,6 +493,18 @@ impl Platformed {
         self.send_to(&self.internal, WORK, call).await
     }
 
+    /// The script `run` asks to call `tool` with each of `inputs` at once, the first at `sequence`.
+    pub async fn ask_together(
+        &self,
+        run: &str,
+        (sequence, tool, inputs): (u32, &str, &[&str]),
+    ) -> Answer {
+        let path = "/internal/v1/projects/{project_id}/runs/{run_id}/script-calls/together";
+        let body = json!({"sequence": sequence, "tool": tool, "inputs": inputs});
+        let call = Call::new("POST", path, &[&self.project, run]).json(&body);
+        self.send_to(&self.internal, WORK, call).await
+    }
+
     /// `sandbox` sends `component` for the script `run` to go on with.
     pub async fn keep_script_component(&self, run: &str, component: &str) -> Answer {
         let path = "/internal/v1/projects/{project_id}/runs/{run_id}/script-component";

@@ -105,7 +105,8 @@ impl ScriptStore for PgRuns {
         // Read once the row is held, so of two asking at one place the second finds the first's.
         let row: Option<Saved> = sqlx::query_as(
             "SELECT script.tools::text, script.calls, started.state, started.output,
-                    COALESCE(started.tool = $3 AND started.input = $4::jsonb, false),
+                    COALESCE(started.tool = $3 AND started.input = $4::jsonb
+                             AND started.parent_group IS NULL, false),
                     (script.refused -> $2::text)::text
              FROM script
              LEFT JOIN run started
@@ -147,13 +148,14 @@ impl ScriptStore for PgRuns {
         &self,
         work: &mut Work,
         run: &RunId,
-        (asked, refusal): (&AskedTool<'_>, ToolRefusal),
+        (asked, refusal, group): (&AskedTool<'_>, ToolRefusal, Option<u32>),
     ) -> Result<(), StoreError> {
         let tool = (refusal != ToolRefusal::NotOffered).then_some(asked.tool.as_ref());
         sqlx::query(
             "UPDATE script SET refused = refused || jsonb_build_object($2::text,
                  jsonb_build_object('sha256', encode(sha256(convert_to($3, 'UTF8')), 'hex'),
-                                    'reason', $4::text, 'tool', $5::text, 'at', now()))
+                                    'reason', $4::text, 'tool', $5::text, 'at', now(),
+                                    'group', $6::integer))
              WHERE run_id = $1::uuid",
         )
         .bind(run.as_str())
@@ -161,6 +163,7 @@ impl ScriptStore for PgRuns {
         .bind(asked.text())
         .bind(refusal.as_str())
         .bind(tool)
+        .bind(group.map(place))
         .execute(work.connection())
         .await?;
         Ok(())
@@ -212,27 +215,29 @@ impl ScriptStore for PgRuns {
         }))
     }
 
-    async fn hold_waited(
+    async fn waited(
         &self,
         work: &mut Work,
         run: &RunId,
-    ) -> Result<Option<Option<RunState>>, StoreError> {
-        let calls: Option<i32> =
-            sqlx::query_scalar("SELECT calls FROM script WHERE run_id = $1::uuid")
-                .bind(run.as_str())
-                .fetch_optional(work.connection())
-                .await?;
-        let Some(calls) = calls else {
-            return Ok(None);
-        };
-        let waited: Option<String> = sqlx::query_scalar(
-            "SELECT state FROM run WHERE parent_run_id = $1::uuid AND parent_call = $2 FOR UPDATE",
+    ) -> Result<Option<Vec<RunState>>, StoreError> {
+        let states: Option<Vec<String>> = sqlx::query_scalar(
+            "SELECT ARRAY(SELECT waited.state FROM run waited
+                          WHERE waited.parent_run_id = script.run_id
+                            AND waited.parent_call BETWEEN COALESCE(
+                                    (SELECT parent_group FROM run last
+                                     WHERE last.parent_run_id = script.run_id
+                                       AND last.parent_call = script.calls),
+                                    (script.refused -> script.calls::text ->> 'group')::integer,
+                                    script.calls)
+                                AND script.calls
+                          ORDER BY waited.parent_call)
+             FROM script WHERE script.run_id = $1::uuid",
         )
         .bind(run.as_str())
-        .bind(calls)
         .fetch_optional(work.connection())
         .await?;
-        waited.as_deref().map(state).transpose().map(Some)
+        let states = states.map(|states| states.iter().map(|each| state(each)).collect());
+        states.transpose()
     }
 
     /// A run another work holds is being handed out or failed already, and is passed over rather

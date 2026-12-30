@@ -13,6 +13,7 @@ use super::super::domain::{
 };
 use super::super::ports::{Finish, NewRun, NewStep, RunStore};
 use super::rows::{EndedRow, ended, handed_out, held, person, tool};
+use super::script_rows::place;
 use super::{sessions, steps};
 
 #[derive(Clone)]
@@ -90,9 +91,9 @@ impl RunStore for PgRuns {
         let id: String = sqlx::query_scalar(
             "INSERT INTO run
                  (project_id, tool, input, state, session_id, session_step, version_id, person_id,
-                  parent_run_id, parent_call)
+                  parent_run_id, parent_call, parent_group)
              VALUES ($1::uuid, $2, $3::jsonb, 'queued', $4::uuid, $5, $6::uuid, $7::uuid,
-                     $8::uuid, $9)
+                     $8::uuid, $9, $10)
              RETURNING id::text",
         )
         .bind(project.as_str())
@@ -103,7 +104,8 @@ impl RunStore for PgRuns {
         .bind(run.version.map(VersionId::as_str))
         .bind(run.person.as_str())
         .bind(parent.map(RunId::as_str))
-        .bind(call.map(|call| i32::try_from(call).unwrap_or(i32::MAX)))
+        .bind(call.map(place))
+        .bind(run.group.map(place))
         .fetch_one(work.connection())
         .await?;
         run_id(&id)
@@ -121,7 +123,7 @@ impl RunStore for PgRuns {
                  SELECT project_id, id FROM run
                  WHERE project_id = $1::uuid AND state = 'queued'
                    AND ($2 OR NOT EXISTS (SELECT 1 FROM script WHERE script.run_id = run.id))
-                 ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED)
+                 ORDER BY created_at, parent_call LIMIT 1 FOR UPDATE SKIP LOCKED)
              RETURNING id::text AS id, tool, input::text AS input, version_id::text AS version_id,
                        person_id::text AS person_id",
         )
@@ -373,8 +375,11 @@ impl RunStore for PgRuns {
     ) -> Result<Vec<Ended>, StoreError> {
         let tools: Vec<&str> = tools.iter().map(ToolName::as_str).collect();
         let rows: Vec<EndedRow> = sqlx::query_as(
-            "UPDATE run SET state = 'failed', ended_at = now(), output = $2
-             WHERE project_id = $1::uuid AND state IN ('waiting', 'queued') AND tool = ANY($3)
+            "UPDATE run SET state = 'failed', ended_at = now(), output = $2, refused = true
+             WHERE (project_id, id) IN (
+                 SELECT project_id, id FROM run
+                 WHERE project_id = $1::uuid AND state IN ('waiting', 'queued') AND tool = ANY($3)
+                 ORDER BY id FOR UPDATE)
              RETURNING id::text, state, parent_run_id::text, session_id::text, session_step,
                        person_id::text",
         )

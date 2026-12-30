@@ -19,6 +19,7 @@ mod scripts;
 mod sealed;
 #[cfg(any(test, feature = "signing"))]
 mod signing;
+mod together;
 
 pub use attempts::{ATTEMPTS_MAX, RefusedAttempt, RefusedAttempts, TRIED_MAX_CHARS};
 pub use builds::{
@@ -64,6 +65,10 @@ pub use sealed::{
 pub use signing::testing;
 #[cfg(any(test, feature = "signing"))]
 pub use signing::{KeyFileError, Refused, RequestCheckers, RequestKeys, Unsigned, unix_now};
+pub use together::{
+    AskedTogether, TOGETHER_INPUTS_MAX_BYTES, TOGETHER_OUTCOMES_MAX_BYTES, TogetherDecision,
+    TogetherOutcome,
+};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

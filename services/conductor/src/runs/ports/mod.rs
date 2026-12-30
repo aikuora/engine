@@ -3,6 +3,7 @@
 //! and the answers its steps got, the record, and the sessions a run's waits and end move.
 
 mod held_runs;
+mod run_groups;
 mod scripts;
 
 use std::future::Future;
@@ -17,6 +18,7 @@ use crate::ids::{AgentSessionId, ApprovalId, PersonId, ProjectId, RunId, StepId,
 use crate::trees::InterfaceTree;
 
 pub use held_runs::HeldRuns;
+pub use run_groups::RunGroups;
 pub use scripts::ScriptStore;
 
 use super::domain::{
@@ -34,6 +36,8 @@ pub struct NewRun<'a> {
     pub version: Option<&'a VersionId>,
     pub session: Option<(&'a AgentSessionId, &'a str)>,
     pub parent: Option<(&'a RunId, u32)>,
+    /// Where its group starts, when the script asked for it with others in one call.
+    pub group: Option<u32>,
 }
 
 /// A new step of a run, before it is saved.

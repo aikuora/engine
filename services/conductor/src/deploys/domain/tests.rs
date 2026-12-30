@@ -280,6 +280,10 @@ fn malformed_agents_models_and_providers_are_refused_naming_the_reason() {
 fn an_agent_with_scripts_offers_no_tool_a_script_cannot_call() {
     for (tool, why) in [
         ("run_script", "is the name its scripts run by"),
+        (
+            "together",
+            "is what its scripts call a tool with many inputs by",
+        ),
         ("import", "is a word Python reserves"),
     ] {
         let mut named = agent();

@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Map, Value, json};
 
-use super::super::super::super::domain::{AskedTool, ScriptTool, ToolDecision};
+use super::super::super::super::domain::{AskedTogether, AskedTool, ScriptTool, ToolDecision};
 use super::super::super::super::ports::{NotAsked, ScriptCalls};
 
 const SHOP: &str = include_str!("../../../../../script/tests/shop.json");
@@ -122,5 +122,33 @@ impl ScriptCalls for Shop {
             Ok(output) => ToolDecision::Returned(output.to_string()),
             Err(reason) => ToolDecision::Failed(reason),
         }))
+    }
+
+    /// Each input as a call of its own: a change waits while `held`, and any other ends.
+    fn ask_together(
+        &self,
+        _: &str,
+        asked: &AskedTogether,
+    ) -> impl Future<Output = Result<ToolDecision, NotAsked>> + Send {
+        let calls: Vec<AskedTool> = (asked.sequence..)
+            .zip(&asked.inputs)
+            .map(|(sequence, input)| AskedTool {
+                sequence,
+                tool: asked.tool.clone(),
+                input: input.clone(),
+            })
+            .collect();
+        self.asked.lock().unwrap().extend(calls.clone());
+        let changes = asked.tool.starts_with("refund") || asked.tool.starts_with("tag");
+        if self.held && changes {
+            return ready(Ok(ToolDecision::Wait));
+        }
+        let ended = calls.iter().map(|call| match self.answer(call) {
+            Ok(output) => json!({"state": "done", "output": output.to_string()}),
+            Err(reason) => json!({"state": "failed", "error": reason}),
+        });
+        ready(Ok(ToolDecision::Returned(
+            ended.collect::<Value>().to_string(),
+        )))
     }
 }

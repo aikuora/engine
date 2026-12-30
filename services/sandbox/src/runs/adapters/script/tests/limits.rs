@@ -2,7 +2,7 @@
 
 use tokio::task::JoinSet;
 
-use super::super::super::super::domain::{AskedTool, SCRIPTS_AT_ONCE, ToolDecision};
+use super::super::super::super::domain::{AskedTogether, AskedTool, SCRIPTS_AT_ONCE, ToolDecision};
 use super::super::super::super::ports::NotAsked;
 use super::*;
 
@@ -69,6 +69,14 @@ impl ScriptCalls for Slow {
     async fn ask(&self, _: &str, _: &AskedTool) -> Result<ToolDecision, NotAsked> {
         tokio::time::sleep(Duration::from_secs(1)).await;
         Ok(ToolDecision::Returned("1".to_owned()))
+    }
+
+    fn ask_together(
+        &self,
+        _: &str,
+        _: &AskedTogether,
+    ) -> impl Future<Output = Result<ToolDecision, NotAsked>> + Send {
+        ready(Err(NotAsked::Refused))
     }
 }
 

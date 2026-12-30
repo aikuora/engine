@@ -8,8 +8,8 @@ use tokio::sync::{Barrier, Semaphore};
 
 use super::super::domain::testing::signed;
 use super::super::domain::{
-    Answer, Asked, AskedTool, Decision, Ended, Moment, Outcome, RUN_LIMITS, Request, ScriptEnded,
-    ScriptRun, Stop, ToolDecision, ToolRun, Tools, Work,
+    Answer, Asked, AskedTogether, AskedTool, Decision, Ended, Moment, Outcome, RUN_LIMITS, Request,
+    ScriptEnded, ScriptRun, Stop, ToolDecision, ToolRun, Tools, Work,
 };
 use super::super::ports::Unanswered;
 use super::*;
@@ -199,6 +199,14 @@ impl ScriptCalls for FakeWork {
             self.add(Handed::Tool(work(&child)));
             ToolDecision::Going
         }))
+    }
+
+    fn ask_together(
+        &self,
+        _: &str,
+        _: &AskedTogether,
+    ) -> impl Future<Output = Result<ToolDecision, super::super::ports::NotAsked>> + Send {
+        ready(Err(super::super::ports::NotAsked::Refused))
     }
 }
 

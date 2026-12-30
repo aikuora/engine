@@ -9,11 +9,14 @@ use crate::database::{StoreError, Work, unknown};
 use super::super::domain::{AskedTool, KeptCall, RunState, SavedCall, ToolRefusal};
 
 /// A refused call as its script keeps it: the SHA-256 of what was asked, and why; beside them, its
-/// tool, when it is one offered, and when, which only a trace reads.
+/// tool, when it is one offered, and when, which only a trace reads; and where its group starts, when it
+/// was asked for with others in one call.
 #[derive(Deserialize)]
 struct Refused {
     sha256: String,
     reason: String,
+    #[serde(default)]
+    group: Option<u32>,
 }
 
 /// Each call of the scripts of a session: the runs they started and the calls refused for a tool
@@ -86,11 +89,21 @@ pub async fn saved(
     let Some(refused) = refused else {
         return Ok(None);
     };
+    let (same, reason) = kept_refusal(work, &refused, (asked, None)).await?;
+    let kept = KeptCall::Refused(reason);
+    Ok(Some(SavedCall { same, kept }))
+}
+
+/// What the refusal kept as `refused` says: whether it is of the call `asked`, one of the `group` that
+/// starts at a place, if it is of one, and why it was refused.
+pub async fn kept_refusal(
+    work: &mut Work,
+    refused: &str,
+    (asked, group): (&AskedTool<'_>, Option<u32>),
+) -> Result<(bool, ToolRefusal), StoreError> {
     let refused: Refused =
-        serde_json::from_str(&refused).map_err(|error| unknown(&error.to_string()))?;
+        serde_json::from_str(refused).map_err(|error| unknown(&error.to_string()))?;
     let reason = ToolRefusal::parse(&refused.reason).ok_or_else(|| unknown(&refused.reason))?;
-    Ok(Some(SavedCall {
-        same: sha256(work, &asked.text()).await? == refused.sha256,
-        kept: KeptCall::Refused(reason),
-    }))
+    let same = refused.group == group && sha256(work, &asked.text()).await? == refused.sha256;
+    Ok((same, reason))
 }

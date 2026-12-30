@@ -681,6 +681,99 @@
         ]
       }
     },
+    "/internal/v1/projects/{project_id}/runs/{run_id}/script-calls/together": {
+      "post": {
+        "summary": "Answers a tool a running script asks to call with many inputs at once, each with a place of its own\namong the script's calls: `going` while the run of one goes on; `wait` once none does and one waits\nfor its approval, which ends the script's attempt; `returned` once every one ended, with how each\ndid; `diverged` for a call that differs from the one saved there. All its runs are queued together or\nnone is, and the same call asked again starts nothing. An input that cannot run is `refused` and\nstops no other; each refusal is recorded with the person, within the record's cap.",
+        "operationId": "askTogether",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AskedTogether"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "How the call goes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TogetherDecision"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "It has no input, more than the script has calls left, or inputs over their limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No key, or one that is no caller's and not of a project key's form.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Another caller's key: `sandbox`'s, `egress`'s, or another project's own key, which is any key of a project key's form but this project's.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No such script is running.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "project": []
+          }
+        ]
+      }
+    },
     "/internal/v1/projects/{project_id}/runs/{run_id}/script-component": {
       "get": {
         "summary": "The component kept for a running script, which it goes on with once its SHA-256 is the one the\nscript's work names.",
@@ -1109,6 +1202,45 @@
             "body": "{\"text\":\"hello\"}",
             "endpoint": "notes.create",
             "sequence": 1
+          }
+        ]
+      },
+      "AskedTogether": {
+        "type": "object",
+        "description": "A tool a script asks to call with each of `inputs`, by the place of the first among the script's\ncalls; each input takes a place of its own, in order. Asked again, it is the same call.",
+        "required": [
+          "sequence",
+          "tool",
+          "inputs"
+        ],
+        "properties": {
+          "inputs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Each a JSON object, at most 65,536 bytes of UTF-8; all together, at most 524,288.",
+            "maxItems": 200,
+            "minItems": 1
+          },
+          "sequence": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "tool": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "inputs": [
+              "{\"text\":\"one\"}",
+              "{\"text\":\"two\"}"
+            ],
+            "sequence": 1,
+            "tool": "add_note"
           }
         ]
       },
@@ -1564,6 +1696,98 @@
               }
             ],
             "unix_seconds": 1798545600
+          }
+        ]
+      },
+      "TogetherDecision": {
+        "type": "object",
+        "description": "How a `together` goes: a run of it goes on; none does and one waits for an approval, which ends\nthe script's attempt; every one ended, each as `outcomes` says, in the order of the inputs; or the\ncall differs from the one saved at its place, which ends the script.",
+        "required": [
+          "decision"
+        ],
+        "properties": {
+          "decision": {
+            "type": "string",
+            "enum": [
+              "going",
+              "wait",
+              "returned",
+              "diverged"
+            ]
+          },
+          "outcomes": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/TogetherOutcome"
+            },
+            "description": "With `returned` alone."
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "decision": "going"
+          },
+          {
+            "decision": "returned",
+            "outcomes": [
+              {
+                "output": "{\"id\":1}",
+                "state": "done"
+              },
+              {
+                "error": "notes answered 500",
+                "state": "failed"
+              }
+            ]
+          }
+        ]
+      },
+      "TogetherOutcome": {
+        "type": "object",
+        "description": "How the run of one input ended: its tool returned; the person took it out of its list, so nothing\nwas sent; it was refused, so nothing was sent; its tool failed; its call was sent and no answer is\nknown; or its call differed from the one saved.",
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why there is no output."
+          },
+          "output": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the tool gave, as JSON; with `done` alone, unless it was left out for the size of all."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "done",
+              "taken_out",
+              "refused",
+              "failed",
+              "uncertain",
+              "diverged"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "output": "{\"id\":1}",
+            "state": "done"
+          },
+          {
+            "error": "the call was sent and its answer is not known",
+            "state": "uncertain"
           }
         ]
       },

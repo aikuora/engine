@@ -7,6 +7,7 @@ mod notices;
 mod repeats;
 mod shop;
 mod system;
+mod together;
 
 use std::fs::File;
 use std::future::ready;

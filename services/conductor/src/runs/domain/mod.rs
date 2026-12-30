@@ -5,6 +5,7 @@
 
 mod calls;
 mod scripts;
+pub mod together;
 
 use std::borrow::Cow;
 
@@ -18,6 +19,9 @@ pub use scripts::{
     AskedTool, ENGINE_CHANGED, FEWER_CALLS, HandedScript, HeldScript, KeptCall, NewScript,
     RUN_SCRIPT, SCRIPT_ENDED, SavedCall, ScriptAttempt, ScriptCall, ToolAnswer, ToolRefusal,
     script_after_wait,
+};
+pub use together::{
+    AskedTogether, HeldTogether, InputOutcome, KeptInput, SavedInput, TOGETHER, TogetherAnswer,
 };
 
 use crate::governance::{Endpoint, ToolName};
