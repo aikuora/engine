@@ -86,7 +86,7 @@ fn an_output_over_the_limit_fails_the_run() {
             ended: Ended::Returned(result),
             startup_micros: 7,
         };
-        Finished::of(run, 9)
+        Finished::of(run, 9).unwrap()
     };
     assert_eq!(
         run(Ok("x".repeat(OUTPUT_MAX_CHARS))).outcome,
@@ -116,7 +116,7 @@ fn an_attempt_stopped_at_a_call_ends_as_the_call_says() {
             ended: Ended::Stopped(stop),
             startup_micros: 7,
         };
-        let finished = Finished::of(run, 9);
+        let finished = Finished::of(run, 9).unwrap();
         (finished.outcome, finished.output)
     };
     assert_eq!(stopped(Stop::Waiting), (Outcome::Waiting, String::new()));

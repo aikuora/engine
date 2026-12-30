@@ -21,6 +21,15 @@
       ]
     },
     {
+      "name": "projects_with_lost_runs",
+      "owner": "aikuora_work",
+      "columns": [
+        "project_id",
+        "state",
+        "held_until"
+      ]
+    },
+    {
       "name": "projects_with_turns",
       "owner": "aikuora_work",
       "columns": [

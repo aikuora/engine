@@ -10,6 +10,7 @@ mod ports;
 mod tests;
 
 pub use adapters::http::platform_router;
+pub use adapters::lost_runs_sweep::serve_lost;
 pub use adapters::postgres::PgRuns;
 pub use adapters::rows::names_of;
 pub use adapters::scripts::script_sha256_of;

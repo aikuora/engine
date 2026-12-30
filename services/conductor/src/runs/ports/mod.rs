@@ -2,6 +2,7 @@
 //! approval of a step, the component a run's version keeps, what decides each call a run asks for
 //! and the answers its steps got, the record, and the sessions a run's waits and end move.
 
+mod held_runs;
 mod scripts;
 
 use std::future::Future;
@@ -15,6 +16,7 @@ use crate::identity::{ActingError, Caller};
 use crate::ids::{AgentSessionId, ApprovalId, PersonId, ProjectId, RunId, StepId, VersionId};
 use crate::trees::InterfaceTree;
 
+pub use held_runs::HeldRuns;
 pub use scripts::ScriptStore;
 
 use super::domain::{

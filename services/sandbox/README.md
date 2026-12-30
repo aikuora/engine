@@ -200,8 +200,10 @@ stops or slows the runs beside it. A run stopped at either limit fails with that
 reason; the limits are injected, so the tests use a fraction of a second. A tool that cannot be
 loaded, traps, or returns more than 65,536 characters fails its run, the last with the output
 `the tool's output is too large`, and the attempt's result, `succeeded`, `failed`, `waiting` or
-`diverged`, is reported to `conductor`; if that report fails, the run stays `running` and the error is dropped, since no unit
-emits telemetry yet. `startup_micros` measures from asking for the tool to entering its export:
+`diverged`, is reported to `conductor`. Every 10 seconds the process also tells
+`conductor` which runs it has in flight, and `conductor` hands out again one nobody holds: a run whose
+process stopped, whose report failed, or whose attempt found `conductor` or `egress` away at a call,
+which ends that attempt with no report, since only what `conductor` saved says whether the call left. `startup_micros` measures from asking for the tool to entering its export:
 loading the component the first time, from its kept file or by compiling it, or taking it from the
 cache after, and instantiating it; `run_micros`, the attempt's whole time in `sandbox`, from taking
 the run to its end, its start included.

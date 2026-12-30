@@ -12,7 +12,8 @@ use super::super::domain::{
     Tools, Work,
 };
 use super::super::ports::{
-    CallRoute, ComponentSource, NotAsked, PortError, ScriptCalls, ScriptComponents, WorkSource,
+    CallRoute, ComponentSource, NotAsked, PortError, ScriptCalls, ScriptComponents, Unanswered,
+    WorkSource,
 };
 
 const HANDED_OUT: u16 = 200;
@@ -22,6 +23,8 @@ const UNREADABLE: &str = "conductor's decision could not be read";
 const DECIDED: u16 = 200;
 const ANSWERED: u16 = 200;
 const KEPT: u16 = 204;
+/// The first status that says a unit failed, rather than refused what it was asked.
+const FAILED: u16 = 500;
 const NONE_KEPT: u16 = 404;
 
 #[derive(Clone)]
@@ -44,13 +47,24 @@ impl ConductorWork {
         &self,
         path: &str,
         body: &B,
-    ) -> Result<D, String> {
+    ) -> Result<D, Unanswered> {
         let asked = self.client.post_json(path, body).await;
-        let answer = asked.map_err(|_| "conductor could not be asked".to_owned())?;
+        let answer = asked.map_err(|_| Unanswered::Away)?;
         if answer.status != DECIDED {
-            return Err(format!("conductor answered {}", answer.status));
+            return Err(unanswered(answer.status));
         }
-        answer.json().map_err(|_| UNREADABLE.to_owned())
+        answer
+            .json()
+            .map_err(|_| Unanswered::Said(UNREADABLE.to_owned()))
+    }
+}
+
+/// What an answer of `status` that gives nothing says: `conductor` could not answer now, or said no.
+fn unanswered(status: u16) -> Unanswered {
+    if status >= FAILED {
+        Unanswered::Away
+    } else {
+        Unanswered::Said(format!("conductor answered {status}"))
     }
 }
 
@@ -77,6 +91,16 @@ impl WorkSource for ConductorWork {
             }
             other => Err(unavailable(&format!("conductor answered {other}"))),
         }
+    }
+
+    async fn hold(&self, runs: &[String]) -> Result<(), PortError> {
+        let path = format!("/internal/v1/projects/{}/runs/held", self.project_id);
+        let held = protocol::HeldRuns {
+            runs: runs.to_vec(),
+        };
+        crate::conductor::store(&self.client, &path, &held)
+            .await
+            .map_err(PortError)
     }
 
     async fn report(&self, run_id: &str, finished: Finished) -> Result<(), PortError> {
@@ -154,19 +178,16 @@ impl ConductorComponents {
 }
 
 impl ComponentSource for ConductorComponents {
-    async fn component(&self, version: &str) -> Result<Vec<u8>, PortError> {
+    async fn component(&self, version: &str) -> Result<Vec<u8>, Unanswered> {
         let path = format!(
             "/internal/v1/projects/{}/versions/{version}/component",
             self.project_id
         );
         let answer = crate::conductor::read(&self.client, &path)
             .await
-            .map_err(PortError)?;
+            .map_err(|_| Unanswered::Away)?;
         if answer.status != ANSWERED {
-            return Err(unavailable(&format!(
-                "conductor answered {}",
-                answer.status
-            )));
+            return Err(unanswered(answer.status));
         }
         Ok(answer.body)
     }
@@ -220,7 +241,7 @@ impl ConductorCalls {
 }
 
 impl CallRoute for ConductorCalls {
-    async fn ask(&self, run_id: &str, asked: &Asked) -> Result<Decision, String> {
+    async fn ask(&self, run_id: &str, asked: &Asked) -> Result<Decision, Unanswered> {
         let path = format!(
             "/internal/v1/projects/{}/runs/{run_id}/calls",
             self.0.project_id
@@ -240,7 +261,7 @@ impl CallRoute for ConductorCalls {
             })),
             ("wait", (None, None, None)) => Ok(Decision::Wait),
             ("refused", (None, None, Some(reason))) => Ok(Decision::Refused(reason)),
-            _ => Err(UNREADABLE.to_owned()),
+            _ => Err(Unanswered::Said(UNREADABLE.to_owned())),
         }
     }
 }

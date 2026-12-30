@@ -342,6 +342,73 @@
         ]
       }
     },
+    "/internal/v1/projects/{project_id}/runs/held": {
+      "post": {
+        "summary": "Holds the runs a project's process of `sandbox` still runs, which it says every\n`HOLD_AGAIN_SECONDS`. A run handed out that nobody holds is queued again, its saved steps answered\nas they were, and one lost too often fails.",
+        "operationId": "holdRuns",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HeldRuns"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Each that still runs is held; any other is passed over."
+          },
+          "400": {
+            "description": "An id is not a UUID, or there are too many runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No key, or one that is no caller's and not of a project key's form.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Another caller's key: `sandbox`'s, `egress`'s, or another project's own key, which is any key of a project key's form but this project's.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "project": []
+          }
+        ]
+      }
+    },
     "/internal/v1/projects/{project_id}/runs/{run_id}/calls": {
       "post": {
         "summary": "Decides a call a running run asks for, as a step of the run: `send` with its request for the\nrun's next call, up to 16, to an endpoint its tool uses with a Grant that applies and a live\ncredential, when it reads or once its write was approved, naming its step and endpoint, and\nnever its facts, which the record answers once it records the call; `wait` for a write, which\nwaits for\nthe approval of the person the run acts for; `replay` with the answer a step got in an earlier\nattempt, which does not leave again; `refused` with why otherwise, among them a call that\ndiffers from its saved step and a step sent with no answer known. A body that is not the call's\nfacts, as its endpoint declares them, is refused before any step is saved. A refusal a revocation\ncaused is recorded naming the run and the revocation, once; any other, a call over its limits\nor whose body is not its facts among them, with the person the run acts for, within the\nrecord's cap, past which it gets the same answer and leaves no entry. The record checks the\nrequest again before it leaves.",
@@ -1223,6 +1290,30 @@
         "examples": [
           {
             "error": "not recorded"
+          }
+        ]
+      },
+      "HeldRuns": {
+        "type": "object",
+        "description": "The runs a process still runs.",
+        "required": [
+          "runs"
+        ],
+        "properties": {
+          "runs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 4096
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "runs": [
+              "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22"
+            ]
           }
         ]
       },

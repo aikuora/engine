@@ -3,7 +3,7 @@
 use link::Link;
 
 use super::super::domain::{Answer, Request};
-use super::super::ports::Egress;
+use super::super::ports::{Egress, Unanswered};
 
 const ANSWERED: u16 = 200;
 
@@ -20,7 +20,7 @@ impl EgressGate {
 }
 
 impl Egress for EgressGate {
-    async fn send(&self, request: &Request, body: String) -> Result<Answer, String> {
+    async fn send(&self, request: &Request, body: String) -> Result<Answer, Unanswered> {
         let call = protocol::Call {
             request: request.clone(),
             body,
@@ -29,14 +29,15 @@ impl Egress for EgressGate {
             .client
             .post_json("/v1/calls", &call)
             .await
-            .map_err(|_| "egress could not be reached".to_owned())?;
+            .map_err(|_| Unanswered::Away)?;
         if answer.status != ANSWERED {
             let error: Result<protocol::Error, _> = answer.json();
-            return Err(error.map_or_else(|_| "egress refused the call".to_owned(), |e| e.error));
+            let said = error.map_or_else(|_| "egress refused the call".to_owned(), |e| e.error);
+            return Err(Unanswered::Said(said));
         }
         let answer: protocol::Answer = answer
             .json()
-            .map_err(|_| "egress answered something else".to_owned())?;
+            .map_err(|_| Unanswered::Said("egress answered something else".to_owned()))?;
         Ok(Answer {
             status: answer.status,
             body: answer.body,
