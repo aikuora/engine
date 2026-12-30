@@ -23,9 +23,9 @@ use crate::ids::ProjectId;
 use crate::vault::Vault;
 
 use super::super::application::{
-    StoreRefusal, Unopened, delete_sealed, open_credential, store_sealed,
+    OpenCredentialError, StoreCredentialError, delete_credential, open_credential, store_credential,
 };
-use super::super::domain::{Entry, NotSealed, Spending, Wanted};
+use super::super::domain::{Entry, NotSealed, Spending, WantedCredential};
 use super::super::ports::Stored;
 
 /// The largest request to open a credential vault reads: the longest signed request, and room for
@@ -76,13 +76,15 @@ async fn conductors(
     Ok((project, entry))
 }
 
-fn refused(refusal: &StoreRefusal) -> Response {
+fn refused(refusal: &StoreCredentialError) -> Response {
     match refusal {
-        StoreRefusal::NotSealed(NotSealed::TooLarge) => too_large(),
-        StoreRefusal::NotSealed(not) => error(StatusCode::BAD_REQUEST, not.to_string()),
-        StoreRefusal::NotOpened => error(StatusCode::UNPROCESSABLE_ENTITY, refusal.to_string()),
-        StoreRefusal::Spent => error(StatusCode::CONFLICT, refusal.to_string()),
-        StoreRefusal::Failed(_) => internal(),
+        StoreCredentialError::NotSealed(NotSealed::TooLarge) => too_large(),
+        StoreCredentialError::NotSealed(not) => error(StatusCode::BAD_REQUEST, not.to_string()),
+        StoreCredentialError::NotOpened => {
+            error(StatusCode::UNPROCESSABLE_ENTITY, refusal.to_string())
+        }
+        StoreCredentialError::Spent => error(StatusCode::CONFLICT, refusal.to_string()),
+        StoreCredentialError::Failed(_) => internal(),
     }
 }
 
@@ -123,7 +125,7 @@ async fn store_handler(
         Ok(body) => body,
         Err(refusal) => return refusal,
     };
-    match store_sealed(&vault.sealed, &vault.keys, &project, &entry, &body).await {
+    match store_credential(&vault.sealed, &vault.keys, &project, &entry, &body).await {
         Ok(Stored::Created) => StatusCode::CREATED.into_response(),
         Ok(Stored::Replaced) => StatusCode::NO_CONTENT.into_response(),
         Err(refusal) => refused(&refusal),
@@ -155,7 +157,7 @@ async fn delete_handler(
         Ok(found) => found,
         Err(refusal) => return refusal,
     };
-    match delete_sealed(&vault.sealed, &project, &entry).await {
+    match delete_credential(&vault.sealed, &project, &entry).await {
         Ok(true) => StatusCode::NO_CONTENT.into_response(),
         Ok(false) => error(StatusCode::NOT_FOUND, "the entry has no sealed credential"),
         Err(_) => internal(),
@@ -164,7 +166,7 @@ async fn delete_handler(
 
 /// The project, the credential and the request to spend that a checked request's claims name, the
 /// only place an opening learns them from.
-fn requested(claims: &RequestClaims) -> Option<(ProjectId, Wanted, Spending)> {
+fn requested(claims: &RequestClaims) -> Option<(ProjectId, WantedCredential, Spending)> {
     let (purpose, name, kind) = match &claims.purpose {
         RequestPurpose::Connector(call) => (Purpose::Connector, &call.connector, None),
         RequestPurpose::OidcClient(oidc) => (Purpose::OidcClient, &oidc.issuer, None),
@@ -174,7 +176,7 @@ fn requested(claims: &RequestClaims) -> Option<(ProjectId, Wanted, Spending)> {
             Some(model.provider.kind),
         ),
     };
-    let wanted = Wanted::new(Entry::new(purpose, name)?, kind)?;
+    let wanted = WantedCredential::new(Entry::new(purpose, name)?, kind)?;
     let spending = Spending::new(&claims.jti, claims.exp)?;
     Some((ProjectId::parse(&claims.project_id)?, wanted, spending))
 }
@@ -232,7 +234,7 @@ async fn open_handler(
         })
         .into_response(),
         Ok(None) => error(StatusCode::NOT_FOUND, "the entry has no credential"),
-        Err(Unopened::Spent) => error(StatusCode::FORBIDDEN, REFUSED_REQUEST),
-        Err(Unopened::Failed(_)) => internal(),
+        Err(OpenCredentialError::Spent) => error(StatusCode::FORBIDDEN, REFUSED_REQUEST),
+        Err(OpenCredentialError::Failed(_)) => internal(),
     }
 }

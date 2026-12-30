@@ -9,5 +9,4 @@ mod ports;
 #[cfg(test)]
 mod tests;
 
-pub use adapters::http::router;
-pub use adapters::postgres::PgSealed;
+pub use adapters::{PostgresSealedStore, router};

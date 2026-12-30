@@ -9,15 +9,15 @@ use sqlx::PgPool;
 use crate::database::{StoreError, in_project};
 use crate::ids::ProjectId;
 
-use super::super::domain::{Entry, Envelope, Spending};
+use super::super::domain::{Entry, SealedCredential, Spending};
 use super::super::ports::{SealedStore, Spent, Stored};
 
 #[derive(Clone)]
-pub struct PgSealed {
+pub struct PostgresSealedStore {
     pool: PgPool,
 }
 
-impl PgSealed {
+impl PostgresSealedStore {
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
     }
@@ -28,7 +28,7 @@ fn stored_kind(text: &str) -> Result<ProviderKind, StoreError> {
     ProviderKind::parse(text).ok_or_else(|| StoreError::Unknown(format!("kind {text:?}")))
 }
 
-impl SealedStore for PgSealed {
+impl SealedStore for PostgresSealedStore {
     async fn spent(&self, project: &ProjectId, ticket: &str) -> Result<bool, StoreError> {
         let mut transaction = in_project(&self.pool, project).await?;
         Ok(
@@ -45,7 +45,7 @@ impl SealedStore for PgSealed {
         &self,
         project: &ProjectId,
         entry: &Entry,
-        envelope: &Envelope,
+        sealed: &SealedCredential,
     ) -> Result<Option<Stored>, StoreError> {
         let mut transaction = in_project(&self.pool, project).await?;
         let spent = sqlx::query(
@@ -53,7 +53,7 @@ impl SealedStore for PgSealed {
              ON CONFLICT DO NOTHING",
         )
         .bind(project.as_str())
-        .bind(&envelope.ticket)
+        .bind(&sealed.ticket)
         .execute(&mut *transaction)
         .await?;
         if spent.rows_affected() == 0 {
@@ -73,11 +73,11 @@ impl SealedStore for PgSealed {
         .bind(project.as_str())
         .bind(entry.purpose().as_str())
         .bind(entry.name())
-        .bind(envelope.kind.map(ProviderKind::as_str))
-        .bind(&envelope.key)
-        .bind(&envelope.ticket)
-        .bind(&envelope.enc)
-        .bind(&envelope.ciphertext)
+        .bind(sealed.kind.map(ProviderKind::as_str))
+        .bind(&sealed.key)
+        .bind(&sealed.ticket)
+        .bind(&sealed.enc)
+        .bind(&sealed.ciphertext)
         .execute(&mut *transaction)
         .await?;
         transaction.commit().await?;
@@ -126,7 +126,7 @@ impl SealedStore for PgSealed {
         let sealed = row
             .map(|(key, ticket, kind, enc, ciphertext)| {
                 let kind = kind.as_deref().map(stored_kind).transpose()?;
-                Ok::<_, StoreError>(Envelope {
+                Ok::<_, StoreError>(SealedCredential {
                     key,
                     ticket,
                     kind,

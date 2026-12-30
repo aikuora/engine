@@ -3,20 +3,20 @@
 use crate::ids::ProjectId;
 use crate::keys::{Keys, OpenSealedError, Sealing};
 
-use super::super::domain::Envelope;
+use super::super::domain::SealedCredential;
 use super::super::ports::{OpenError, Opener};
 
 impl Opener for Keys {
     async fn open(
         &self,
         project: &ProjectId,
-        envelope: &Envelope,
+        sealed: &SealedCredential,
         info: &[u8],
     ) -> Result<Vec<u8>, OpenError> {
         let sealing = Sealing {
-            key: &envelope.key,
-            enc: &envelope.enc,
-            ciphertext: &envelope.ciphertext,
+            key: &sealed.key,
+            enc: &sealed.enc,
+            ciphertext: &sealed.ciphertext,
             info,
         };
         Keys::open(self, project, &sealing)

@@ -8,7 +8,7 @@ const TICKET: &str = "9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b";
 /// The id of the key the example is sealed for.
 const KEY_ID: &str = "00000000-0000-4000-8000-000000000001";
 
-fn sealed() -> Value {
+pub fn sealed() -> Value {
     json!({
         "format": 1,
         "key": KEY_ID.to_ascii_uppercase(),
@@ -18,7 +18,7 @@ fn sealed() -> Value {
     })
 }
 
-fn with(part: &str, value: Value) -> Vec<u8> {
+pub fn with(part: &str, value: Value) -> Vec<u8> {
     let mut sealed = sealed();
     sealed[part] = value;
     sealed.to_string().into_bytes()
@@ -26,11 +26,11 @@ fn with(part: &str, value: Value) -> Vec<u8> {
 
 #[test]
 fn a_sealed_credential_of_the_format_is_read_with_its_bytes_decoded() {
-    let envelope = read(sealed().to_string().as_bytes()).unwrap();
-    assert_eq!(envelope.key, KEY_ID);
-    assert_eq!(envelope.ticket, TICKET);
-    assert_eq!(envelope.enc.len(), 32);
-    assert_eq!(envelope.ciphertext.len(), 34);
+    let sealed_credential = read(sealed().to_string().as_bytes()).unwrap();
+    assert_eq!(sealed_credential.key, KEY_ID);
+    assert_eq!(sealed_credential.ticket, TICKET);
+    assert_eq!(sealed_credential.enc.len(), 32);
+    assert_eq!(sealed_credential.ciphertext.len(), 34);
 }
 
 #[test]
@@ -87,11 +87,11 @@ fn each_part_that_is_not_what_the_format_says_is_named() {
 
 #[test]
 fn the_info_names_the_entry_and_the_ticket() {
-    let envelope = read(sealed().to_string().as_bytes()).unwrap();
+    let sealed_credential = read(sealed().to_string().as_bytes()).unwrap();
     let project = ProjectId::parse(PROJECT).unwrap();
     let entry = Entry::new(Purpose::Connector, "notes").unwrap();
     assert_eq!(
-        String::from_utf8(envelope.info(&project, &entry)).unwrap(),
+        String::from_utf8(sealed_credential.info(&project, &entry)).unwrap(),
         format!(
             r#"{{"format":1,"name":"notes","project":"{PROJECT}","purpose":"connector","ticket":"{TICKET}"}}"#
         )
@@ -100,12 +100,12 @@ fn the_info_names_the_entry_and_the_ticket() {
 
 #[test]
 fn a_model_keys_info_names_its_providers_kind() {
-    let envelope = read(&with("kind", json!("openai"))).unwrap();
-    assert_eq!(envelope.kind, Some(ProviderKind::Openai));
+    let sealed_credential = read(&with("kind", json!("openai"))).unwrap();
+    assert_eq!(sealed_credential.kind, Some(ProviderKind::Openai));
     let project = ProjectId::parse(PROJECT).unwrap();
     let entry = Entry::new(Purpose::Model, "main").unwrap();
     assert_eq!(
-        String::from_utf8(envelope.info(&project, &entry)).unwrap(),
+        String::from_utf8(sealed_credential.info(&project, &entry)).unwrap(),
         format!(
             r#"{{"format":1,"kind":"openai","name":"main","project":"{PROJECT}","purpose":"model","ticket":"{TICKET}"}}"#
         )
@@ -129,56 +129,4 @@ fn a_model_key_names_its_kind_and_no_other_credential_names_one() {
         read(&with("kind", json!("azure"))),
         Err(NotSealed::NotTheFormat)
     );
-}
-
-#[test]
-fn a_wanted_model_key_names_its_kind_and_fits_only_a_key_of_that_kind() {
-    let model = || Entry::new(Purpose::Model, "main").unwrap();
-    let connector = || Entry::new(Purpose::Connector, "main").unwrap();
-    assert!(Wanted::new(model(), None).is_none());
-    assert!(Wanted::new(connector(), Some(ProviderKind::Anthropic)).is_none());
-    let anthropic = Wanted::new(model(), Some(ProviderKind::Anthropic)).unwrap();
-    let kinded = |kind: &str| read(&with("kind", json!(kind))).unwrap();
-    assert!(anthropic.fits(&kinded("anthropic")));
-    assert!(!anthropic.fits(&kinded("openai")));
-    assert!(!anthropic.fits(&read(sealed().to_string().as_bytes()).unwrap()));
-    let wanted_connector = Wanted::new(connector(), None).unwrap();
-    assert!(wanted_connector.fits(&read(sealed().to_string().as_bytes()).unwrap()));
-    assert!(!wanted_connector.fits(&kinded("anthropic")));
-}
-
-#[test]
-fn an_entry_is_named_plainly_and_within_an_issuers_length() {
-    assert!(Entry::new(Purpose::OidcClient, "https://accounts.acme.example").is_some());
-    // A local platform's provider, which only conductor decides whether to trust.
-    assert!(Entry::new(Purpose::OidcClient, "http://localhost:5556/dex").is_some());
-    let longest = "a".repeat(ISSUER_MAX_CHARS);
-    assert!(Entry::new(Purpose::Connector, &longest).is_some());
-    for name in [
-        String::new(),
-        "a".repeat(ISSUER_MAX_CHARS + 1),
-        "two words".to_owned(),
-        "notes\n".to_owned(),
-        "notes\u{0}".to_owned(),
-    ] {
-        assert!(Entry::new(Purpose::Connector, &name).is_none(), "{name:?}");
-    }
-}
-
-#[test]
-fn a_credential_never_shows_itself() {
-    let credential = Credential::new("a-key".to_owned()).unwrap();
-    assert_eq!(format!("{credential:?}"), "Credential(hidden)");
-    assert_eq!(credential.reveal(), "a-key");
-    assert!(Credential::new(String::new()).is_none());
-}
-
-#[test]
-fn opened_bytes_are_a_credential_only_when_they_are_text() {
-    assert_eq!(
-        Credential::opened(b"a-key".to_vec()).map(|found| found.reveal().to_owned()),
-        Some("a-key".to_owned())
-    );
-    assert!(Credential::opened(Vec::new()).is_none());
-    assert!(Credential::opened(vec![0xff, 0xfe]).is_none());
 }

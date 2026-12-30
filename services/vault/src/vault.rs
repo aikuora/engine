@@ -6,7 +6,7 @@ use protocol::RequestCheckers;
 use sqlx::PgPool;
 
 use crate::callers::{Callers, KnowCallersError, PostgresHasher, know_callers};
-use crate::credentials::PgSealed;
+use crate::credentials::PostgresSealedStore;
 use crate::keys::{Keys, OpenBaoMasterKey, PostgresKeyStore};
 
 /// The service keys, the key service and `conductor`'s public request keys vault starts with.
@@ -29,7 +29,7 @@ pub enum StartError {
 #[derive(Clone)]
 pub struct Vault {
     pub keys: Keys,
-    pub sealed: PgSealed,
+    pub sealed: PostgresSealedStore,
     pub hasher: PostgresHasher,
     pub callers: Callers,
     pub requests: RequestCheckers,
@@ -44,7 +44,7 @@ impl Vault {
         let master = OpenBaoMasterKey::new(start.openbao.clone(), start.openbao_token);
         Ok(Self {
             keys: Keys::new(PostgresKeyStore::new(pool.clone()), master),
-            sealed: PgSealed::new(pool.clone()),
+            sealed: PostgresSealedStore::new(pool.clone()),
             hasher,
             callers,
             requests: start.requests.clone(),
