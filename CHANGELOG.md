@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/aikuora/engine/compare/engine-v0.3.0...engine-v0.4.0) (2026-12-30)
+
+
+### Features
+
+* let an agent answer with a table, a record or a component ([#25](https://github.com/aikuora/engine/issues/25)) ([b1a43d3](https://github.com/aikuora/engine/commit/b1a43d33493a85d4f017980bb252b26bf9fbfdd2))
+
 ## [0.3.0](https://github.com/aikuora/engine/compare/engine-v0.2.1...engine-v0.3.0) (2026-12-30)
 
 
