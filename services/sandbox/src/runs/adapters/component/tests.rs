@@ -89,6 +89,7 @@ fn call(address: u32, length: u32) -> String {
 struct Route {
     asked: Arc<Mutex<Vec<(u32, String)>>>,
     decides: Arc<Mutex<HashMap<String, Decision>>>,
+    away: bool,
 }
 
 impl Route {
@@ -109,12 +110,15 @@ impl CallRoute for Route {
         &self,
         run_id: &str,
         asked: &Asked,
-    ) -> impl Future<Output = Result<Decision, String>> + Send {
+    ) -> impl Future<Output = Result<Decision, Unanswered>> + Send {
         let endpoint = asked.endpoint.clone();
         self.asked
             .lock()
             .unwrap()
             .push((asked.sequence, endpoint.clone()));
+        if self.away {
+            return ready(Err(Unanswered::Away));
+        }
         if endpoint == "notes.admin" {
             return ready(Ok(Decision::Refused("not_used".to_owned())));
         }
@@ -145,17 +149,20 @@ enum Held {
     #[default]
     No,
     Forever,
+    /// It goes away before it answers.
+    Lost,
     /// Until as many calls as the barrier counts are held together.
     Together(Arc<Barrier>),
 }
 
 impl Egress for Gate {
-    async fn send(&self, request: &Request, _: String) -> Result<Answer, String> {
+    async fn send(&self, request: &Request, _: String) -> Result<Answer, Unanswered> {
         self.sent.lock().unwrap().push(sequence_of(request));
         self.called.notify_one();
         match &self.held {
             Held::No => {}
             Held::Forever => pending::<()>().await,
+            Held::Lost => return Err(Unanswered::Away),
             Held::Together(barrier) => {
                 barrier.wait().await;
             }
@@ -176,10 +183,11 @@ struct Source {
 }
 
 impl ComponentSource for Source {
-    fn component(&self, version: &str) -> impl Future<Output = Result<Vec<u8>, PortError>> + Send {
+    fn component(&self, version: &str) -> impl Future<Output = Result<Vec<u8>, Unanswered>> + Send {
         self.asked.lock().unwrap().push(version.to_owned());
         let answered = self.components.get(version).cloned();
-        ready(answered.ok_or_else(|| PortError("conductor answered 404".to_owned())))
+        let none = || Unanswered::Said("conductor answered 404".to_owned());
+        ready(answered.ok_or_else(none))
     }
 }
 
@@ -336,6 +344,30 @@ async fn a_call_that_waits_diverges_or_is_uncertain_stops_the_attempt_there() {
         assert_eq!(ran.unwrap().ended, Ended::Stopped(stop));
         assert_eq!(calls(&asked), [(1, "notes.create")], "{stop:?}");
         assert_eq!(*gate.sent.lock().unwrap(), Vec::<u32>::new(), "{stop:?}");
+    }
+}
+
+/// Whether a call left is known only by what `conductor` saved, so an attempt that finds it or `egress`
+/// away stops there, and its tool never takes the call for refused.
+#[tokio::test]
+async fn an_attempt_that_finds_a_unit_away_is_lost_at_that_call() {
+    let body = format!("{} {} {ANSWER}", call(100, 12), call(130, 10));
+    let away = Route {
+        away: true,
+        ..Route::default()
+    };
+    let lost = Gate {
+        held: Held::Lost,
+        ..Gate::default()
+    };
+    for (route, gate, sent) in [
+        (away, Gate::default(), Vec::new()),
+        (Route::default(), lost, vec![1]),
+    ] {
+        let (ran, asked) = run_through(&body, &route, &gate).await;
+        assert_eq!(ran.unwrap().ended, Ended::Stopped(Stop::Lost));
+        assert_eq!(calls(&asked), [(1, "notes.create")]);
+        assert_eq!(*gate.sent.lock().unwrap(), sent);
     }
 }
 

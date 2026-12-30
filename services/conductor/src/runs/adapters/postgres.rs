@@ -8,7 +8,7 @@ use crate::governance::ToolName;
 use crate::ids::{AgentSessionId, ApprovalId, PersonId, ProjectId, RunId, StepId, VersionId};
 
 use super::super::domain::{
-    Ended, Held, RunCall, RunState, SessionRun, Step, StepState, Steps, ToolCallView,
+    Ended, HELD_SECONDS, Held, RunCall, RunState, SessionRun, Step, StepState, Steps, ToolCallView,
     Work as RunWork,
 };
 use super::super::ports::{Finish, NewRun, NewStep, RunStore};
@@ -17,7 +17,7 @@ use super::{sessions, steps};
 
 #[derive(Clone)]
 pub struct PgRuns {
-    pool: PgPool,
+    pub(super) pool: PgPool,
 }
 
 impl PgRuns {
@@ -116,7 +116,7 @@ impl RunStore for PgRuns {
         scripts: bool,
     ) -> Result<Option<(RunWork, Option<PersonId>)>, StoreError> {
         let row = sqlx::query(
-            "UPDATE run SET state = 'running'
+            "UPDATE run SET state = 'running', held_until = now() + make_interval(secs => $3)
              WHERE (project_id, id) = (
                  SELECT project_id, id FROM run
                  WHERE project_id = $1::uuid AND state = 'queued'
@@ -127,6 +127,7 @@ impl RunStore for PgRuns {
         )
         .bind(project.as_str())
         .bind(scripts)
+        .bind(f64::from(HELD_SECONDS))
         .fetch_optional(work.connection())
         .await?;
         row.map(|row| Ok((handed_out(&row)?, person(&row)?)))
@@ -183,7 +184,8 @@ impl RunStore for PgRuns {
         run_micros: u64,
     ) -> Result<bool, StoreError> {
         let changed = sqlx::query(
-            "UPDATE run SET state = $3, run_micros = run_micros + $4
+            "UPDATE run SET state = $3, run_micros = run_micros + $4,
+                 lost = CASE WHEN state = 'running' THEN 0 ELSE lost END
              WHERE id = $1::uuid AND state = $2",
         )
         .bind(run.as_str())

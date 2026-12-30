@@ -2,10 +2,11 @@
 //! asked of `conductor` first, and sent through `egress` only once `conductor` issued its request.
 //! A call its run made in an earlier attempt gets its saved answer back without leaving; one that
 //! waits for its approval, or differs from or repeats what the run made before, traps, so the
-//! attempt ends there and the tool goes no further.
+//! attempt ends there and the tool goes no further. So does one that finds `conductor` or `egress`
+//! away, since only what `conductor` saved says whether it left.
 
 use super::super::domain::{Asked, Decision, Stop, body_of, issued_for};
-use super::super::ports::{CallRoute, Egress, Exits};
+use super::super::ports::{CallRoute, Egress, Exits, Unanswered};
 use super::limits::Bounded;
 
 wasmtime::component::bindgen!({
@@ -32,6 +33,15 @@ impl<C, E> RunHost<C, E> {
     fn stop(&mut self, stop: Stop) -> wasmtime::Error {
         self.stopped = Some(stop);
         wasmtime::Error::msg("the run's attempt stopped at a call")
+    }
+
+    /// What the tool gets for a call `conductor` or `egress` gave no answer to: its refusal, or the
+    /// end of the attempt when that unit is away.
+    fn unanswered(&mut self, why: Unanswered) -> wasmtime::Result<Result<Answer, String>> {
+        match why {
+            Unanswered::Said(refusal) => Ok(Err(refusal)),
+            Unanswered::Away => Err(self.stop(Stop::Lost)),
+        }
     }
 }
 
@@ -69,13 +79,15 @@ impl<C: CallRoute, E: Egress> Host for RunHost<C, E> {
                 }
                 return Ok(Err(format!("{} was refused: {reason}", asked.endpoint)));
             }
-            Err(unasked) => return Ok(Err(unasked)),
+            Err(why) => return self.unanswered(why),
         };
         self.made = asked.sequence;
-        let answer = self.exits.egress.send(&request, asked.body).await;
-        Ok(answer.map(|answer| Answer {
-            status: answer.status,
-            body: answer.body,
-        }))
+        match self.exits.egress.send(&request, asked.body).await {
+            Ok(answer) => Ok(Ok(Answer {
+                status: answer.status,
+                body: answer.body,
+            })),
+            Err(why) => self.unanswered(why),
+        }
     }
 }

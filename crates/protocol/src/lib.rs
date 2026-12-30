@@ -10,6 +10,7 @@ mod builds;
 mod calls;
 mod credentials;
 mod facts;
+mod held;
 mod model_call;
 mod models;
 mod oidc;
@@ -33,6 +34,7 @@ pub use credentials::{
     ProjectKey,
 };
 pub use facts::{FactsError, canonical};
+pub use held::{HELD_RUNS_MAX, HOLD_AGAIN_SECONDS, HeldRuns};
 pub use model_call::{
     MODEL_CALL_MAX_BYTES, MODEL_CALL_TOOLS_MAX, Message, ModelCall, ModelCallRequest, ModelLine,
     OUTPUT_TOKENS_MAX, Reasoning, Returned, TextPiece, Tool, ToolError, ToolFailed, ToolResult,

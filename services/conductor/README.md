@@ -733,6 +733,7 @@ A run:
 stateDiagram-v2
   [*] --> queued: asked for
   queued --> running: handed out to sandbox, once
+  running --> queued: nobody holds it any more, twice in a row at most
   running --> waiting: its attempt ends at a write that waits
   running --> queued: its attempt ends at a write approved meanwhile
   waiting --> queued: its write approved
@@ -786,6 +787,24 @@ screen.
 
 The trace shows each as a step of the tool `show`, `succeeded` or `failed`, and nothing of what it
 said.
+
+### Runs lost with their process
+
+A process of `sandbox` can stop while it runs a tool. The run is then taken back, so an approved write
+is not lost:
+
+1. A run handed out is held for 30 seconds.
+2. Its process says every 10 seconds which runs it still has, on the route `runs/held`.
+3. A sweep looks every 10 seconds, from 30 seconds after `conductor` starts.
+4. It queues again each running run that nobody holds. The third time in a row, it fails it instead.
+
+A run handed out again starts from its first line with its saved steps, so nothing leaves twice:
+
+| Its call was | What happens now |
+|---|---|
+| let out and never sent | it leaves |
+| sent and answered | the tool gets the saved answer |
+| sent, with no answer known | it is refused as `uncertain` |
 
 ### Scripts
 
@@ -1079,11 +1098,12 @@ erDiagram
 
 `projects_with_work()` answers which projects have a queued run or a building version, so `sandbox`
 starts a process for each, `projects_with_turns()` which have a working turn, so a replica
-looks for one to take up, and `projects_with_approvals()` which have a pending approval, so the
+looks for one to take up, `projects_with_lost_runs()` which have a running run nobody holds, so the sweep
+takes it back, and `projects_with_approvals()` which have a pending approval, so the
 sweep expires those past their lifetime, and `projects_to_feed()` whose chain head is ahead of its
 place in the feed. They read across every project, so they run with the rights of
 `aikuora_work`, a role that may log in nowhere and reads only `project_id` and `state` of the rows with
-work, and `project_id` and `seq` of both heads, through policies of its own; only `aikuora_conductor` may call them, and they answer only ids.
+work, `held_until` of running runs, and `project_id` and `seq` of both heads, through policies of its own; only `aikuora_conductor` may call them, and they answer only ids.
 Each is called in a transaction set to the nil uuid, which no project has
 (`database::projects_answered`): a pooled connection otherwise keeps an empty project setting from
 its last project's transaction, which the projects' isolation policies cannot read as a uuid.

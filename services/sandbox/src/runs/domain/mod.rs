@@ -73,6 +73,9 @@ pub enum Stop {
     /// The run, run again, reached a call that was sent before with no answer known, which never
     /// leaves again.
     Uncertain,
+    /// `conductor` or `egress` was away, so what became of the call is not known here: nothing is
+    /// reported, and the run is handed out again.
+    Lost,
 }
 
 impl Stop {
@@ -256,8 +259,8 @@ pub struct Finished {
 }
 
 impl Finished {
-    /// The end of `run`, which took `run_micros` from taking it.
-    pub fn of(run: ToolRun, run_micros: u64) -> Self {
+    /// The end of `run`, which took `run_micros` from taking it; `None` for one lost, which has none.
+    pub fn of(run: ToolRun, run_micros: u64) -> Option<Self> {
         let (outcome, output) = match run.ended {
             Ended::Returned(Ok(output)) if output.chars().count() > OUTPUT_MAX_CHARS => {
                 (Outcome::Failed, protocol::OUTPUT_TOO_LARGE.to_owned())
@@ -267,14 +270,15 @@ impl Finished {
             Ended::Stopped(Stop::Waiting) => (Outcome::Waiting, String::new()),
             Ended::Stopped(Stop::Diverged) => (Outcome::Diverged, DIVERGED.to_owned()),
             Ended::Stopped(Stop::Uncertain) => (Outcome::Failed, UNCERTAIN.to_owned()),
+            Ended::Stopped(Stop::Lost) => return None,
         };
-        Self {
+        Some(Self {
             outcome,
             output,
             startup_micros: run.startup_micros,
             run_micros,
             refused: Vec::new(),
-        }
+        })
     }
 
     /// A run that failed with `output` before its tool ran, after `run_micros`.

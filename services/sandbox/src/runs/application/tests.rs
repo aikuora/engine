@@ -9,8 +9,9 @@ use tokio::sync::{Barrier, Semaphore};
 use super::super::domain::testing::signed;
 use super::super::domain::{
     Answer, Asked, AskedTool, Decision, Ended, Moment, Outcome, RUN_LIMITS, Request, ScriptEnded,
-    ScriptRun, ToolDecision, ToolRun, Tools, Work,
+    ScriptRun, Stop, ToolDecision, ToolRun, Tools, Work,
 };
+use super::super::ports::Unanswered;
 use super::*;
 
 /// The longest any test waits for runs to end; only a run that never ends reaches it.
@@ -22,6 +23,8 @@ struct FakeWork {
     queued: Arc<Mutex<VecDeque<Handed>>>,
     asked: Arc<AtomicUsize>,
     reported: Arc<Mutex<Vec<(String, Finished)>>>,
+    /// The runs said to be in flight, each time they were said.
+    held: Arc<Mutex<Vec<Vec<String>>>>,
 }
 
 impl FakeWork {
@@ -58,6 +61,11 @@ impl WorkSource for FakeWork {
         ready(Ok(at.and_then(|at| queued.remove(at))))
     }
 
+    fn hold(&self, runs: &[String]) -> impl Future<Output = Result<(), PortError>> + Send {
+        self.held.lock().unwrap().push(runs.to_vec());
+        ready(Ok(()))
+    }
+
     fn report(
         &self,
         run_id: &str,
@@ -90,7 +98,7 @@ impl ToolRuntime for OneCall {
         };
         let answer = exits.egress.send(&request, asked.body).await;
         Ok(ToolRun {
-            ended: Ended::Returned(answer.map(|answer| answer.body)),
+            ended: Ended::Returned(Ok(answer.unwrap().body)),
             startup_micros: 5,
         })
     }
@@ -209,7 +217,7 @@ impl CallRoute for FakeCalls {
         &self,
         run_id: &str,
         asked: &Asked,
-    ) -> impl Future<Output = Result<Decision, String>> + Send {
+    ) -> impl Future<Output = Result<Decision, Unanswered>> + Send {
         ready(Ok(Decision::Send(signed(
             run_id,
             asked.sequence,
@@ -226,7 +234,7 @@ impl Egress for FakeEgress {
         &self,
         _: &Request,
         body: String,
-    ) -> impl Future<Output = Result<Answer, String>> + Send {
+    ) -> impl Future<Output = Result<Answer, Unanswered>> + Send {
         ready(Ok(Answer { status: 201, body }))
     }
 }
@@ -379,4 +387,54 @@ async fn scripts_that_wait_for_tools_leave_the_tools_their_places() {
     for (run, finished) in scripts {
         assert_eq!(finished.outcome, Outcome::Succeeded, "{run}");
     }
+}
+
+/// A runtime whose runs each find a unit away.
+struct Lost;
+
+impl ToolRuntime for Lost {
+    fn run<C: CallRoute, E: Egress>(
+        &self,
+        _: &Work,
+        _: Exits<C, E>,
+    ) -> impl Future<Output = Result<ToolRun, PortError>> + Send {
+        ready(Ok(ToolRun {
+            ended: Ended::Stopped(Stop::Lost),
+            startup_micros: 1,
+        }))
+    }
+}
+
+/// `conductor` hands out again a run it is not told of, so only those in flight are told, again and
+/// again.
+#[tokio::test(start_paused = true)]
+async fn the_runs_in_flight_are_told_again_and_again_until_they_end() {
+    let work = FakeWork::queue(1);
+    let runtime = Held::new();
+    let mut running = running(&work, runtime.clone(), bounds(2, 2));
+    running.take().await.unwrap();
+    assert!(work.held.lock().unwrap().is_empty());
+    for told in 1..=2 {
+        tokio::time::advance(HOLD_AGAIN).await;
+        running.take().await.unwrap();
+        running.take().await.unwrap();
+        assert_eq!(*work.held.lock().unwrap(), vec![["run-0"]; told]);
+    }
+    runtime.0.add_permits(1);
+    ended(&mut running, 1).await;
+    tokio::time::advance(HOLD_AGAIN).await;
+    running.take().await.unwrap();
+    assert_eq!(work.held.lock().unwrap().len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_run_that_finds_a_unit_away_reports_nothing_and_is_let_go_of() {
+    let work = FakeWork::queue(1);
+    let mut running = running(&work, Lost, bounds(2, 2));
+    running.take().await.unwrap();
+    ended(&mut running, 1).await;
+    tokio::time::advance(HOLD_AGAIN).await;
+    running.take().await.unwrap();
+    assert_eq!(work.reported(), []);
+    assert!(work.held.lock().unwrap().is_empty());
 }

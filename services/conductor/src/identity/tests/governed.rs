@@ -29,7 +29,7 @@ pub const MODEL_PROVIDERS: &str = "/v1/projects/{project_id}/model-providers";
 pub const VERSIONS: &str = "/v1/projects/{project_id}/deployed-versions";
 const OPERATION: &str = "external/operation.openapi.json";
 const DEPLOY: &str = "external/deploy.openapi.json";
-const WORK: &str = "internal/work.openapi.json";
+pub const WORK: &str = "internal/work.openapi.json";
 const RECORD: &str = "internal/record.openapi.json";
 const COMPONENT: &str = "/internal/v1/projects/{project_id}/builds/{version_id}/component";
 /// The body every test's call sends: the facts of a note.

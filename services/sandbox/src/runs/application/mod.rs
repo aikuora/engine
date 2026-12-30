@@ -1,9 +1,10 @@
 //! Running a project's runs at once: take each while one more is admitted, run its tool or its
 //! script as a task of its own, and report how it ended as soon as it ends.
 
+use std::collections::HashSet;
 use std::future::Future;
-use std::sync::Arc;
-use std::time::Instant;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use tokio::task::JoinSet;
 
@@ -12,6 +13,9 @@ use super::ports::{
     CallRoute, Egress, Exits, PortError, ScriptCalls, ScriptRuntime, Signals, ToolRuntime,
     WorkSource,
 };
+
+/// How often `conductor` is told which runs are in flight.
+const HOLD_AGAIN: Duration = Duration::from_secs(protocol::HOLD_AGAIN_SECONDS as u64);
 
 /// The ports running work needs, apart so the use case takes them as one.
 pub struct Ports<W, T, C, E, S, D> {
@@ -31,6 +35,20 @@ pub struct Running<P> {
     tools: JoinSet<()>,
     scripts: JoinSet<()>,
     signals: Signals,
+    held: Held,
+    /// When `conductor` last took which runs are in flight.
+    told: tokio::time::Instant,
+}
+
+/// The runs in flight, by id.
+#[derive(Clone, Default)]
+struct Held(Arc<Mutex<HashSet<String>>>);
+
+impl Held {
+    /// What `act` gives of the runs in flight.
+    fn with<T>(&self, act: impl FnOnce(&mut HashSet<String>) -> T) -> T {
+        act(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    }
 }
 
 impl<W, T, C, E, S, D> Running<Ports<W, T, C, E, S, D>>
@@ -49,6 +67,8 @@ where
             tools: JoinSet::new(),
             scripts: JoinSet::new(),
             signals: Signals::default(),
+            held: Held::default(),
+            told: tokio::time::Instant::now(),
         }
     }
 
@@ -64,6 +84,7 @@ where
             self.admission.release();
         }
         while self.scripts.try_join_next().is_some() {}
+        self.hold().await;
         let mut taken = 0;
         while self.admission.admit() {
             let ports = Arc::clone(&self.ports);
@@ -81,20 +102,43 @@ where
         Ok(taken)
     }
 
+    /// Tells `conductor`, once every `HOLD_AGAIN`, which runs are in flight, so none is taken for lost
+    /// and handed out again; told in vain, the next round tells it again.
+    async fn hold(&mut self) {
+        if self.told.elapsed() < HOLD_AGAIN {
+            return;
+        }
+        let runs: Vec<String> = self.held.with(|held| held.iter().cloned().collect());
+        if runs.is_empty() || self.ports.work.hold(&runs).await.is_ok() {
+            self.told = tokio::time::Instant::now();
+        }
+    }
+
     /// Starts `handed` as a task of its own. A script gives back the place it was admitted in.
     fn start(&mut self, handed: Handed) {
         let (ports, signals) = (Arc::clone(&self.ports), self.signals.clone());
         match handed {
             Handed::Tool(work) => {
+                let held = self.holding(&work.run_id);
                 let running = async move { run_one(&ports, work).await };
-                self.tools.spawn(telling(signals, running));
+                self.tools.spawn(telling(signals, held, running));
             }
             Handed::Script(script) => {
                 self.admission.release();
                 let told = signals.clone();
+                let held = self.holding(&script.run_id);
                 let running = async move { run_script(&ports, script, told).await };
-                self.scripts.spawn(telling(signals, running));
+                self.scripts.spawn(telling(signals, held, running));
             }
+        }
+    }
+
+    /// Notes that `run` is in flight, and what lets go of it.
+    fn holding(&self, run: &str) -> impl FnOnce() + Send + use<W, T, C, E, S, D> {
+        let (held, run) = (self.held.clone(), run.to_owned());
+        held.with(|held| held.insert(run.clone()));
+        move || {
+            held.with(|held| held.remove(&run));
         }
     }
 
@@ -115,16 +159,22 @@ where
 }
 
 /// `running`, a run and its report, after which the scripts that wait for a tool are told one ended.
-/// A report that fails leaves the run where `conductor` holds it.
-async fn telling(signals: Signals, running: impl Future<Output = Result<(), PortError>> + Send) {
+/// A run that ends with no report `conductor` took is lost: nobody holds it from then on, so it is
+/// handed out again.
+async fn telling(
+    signals: Signals,
+    let_go: impl FnOnce() + Send,
+    running: impl Future<Output = Result<(), PortError>> + Send,
+) {
     let _reported = running.await;
+    let_go();
     signals.end();
 }
 
 /// Runs `work`'s tool and reports how its attempt ended, with its time from taking it.
 ///
-/// A tool that cannot be loaded, fails, or is stopped at its limits fails its run, so a run handed
-/// out is always reported; one stopped at a call reports what that call says.
+/// A tool that cannot be loaded, fails, or is stopped at its limits fails its run; one stopped at a call
+/// reports what that call says, and only one that found another unit away reports nothing.
 async fn run_one<W: WorkSource, T: ToolRuntime, C: CallRoute, E: Egress, S, D>(
     ports: &Ports<W, T, C, E, S, D>,
     work: Work,
@@ -134,9 +184,12 @@ async fn run_one<W: WorkSource, T: ToolRuntime, C: CallRoute, E: Egress, S, D>(
     let run_micros = u64::try_from(taken.elapsed().as_micros()).unwrap_or(u64::MAX);
     let finished = match ran {
         Ok(run) => Finished::of(run, run_micros),
-        Err(failure) => Finished::failed(&failure.0, run_micros),
+        Err(failure) => Some(Finished::failed(&failure.0, run_micros)),
     };
-    ports.work.report(&work.run_id, finished).await
+    match finished {
+        Some(finished) => ports.work.report(&work.run_id, finished).await,
+        None => Ok(()),
+    }
 }
 
 /// Runs `script` and reports how its attempt ended, with its own time. One that cannot be run fails,

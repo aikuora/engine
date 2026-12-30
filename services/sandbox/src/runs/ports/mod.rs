@@ -17,6 +17,16 @@ use super::domain::{
 #[error("{0}")]
 pub struct PortError(pub String);
 
+/// Why another unit gave a run nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unanswered {
+    /// It was not reached, or could not answer now, so whether it did its part is not known: the run
+    /// stops, unreported, and `conductor`, which knows, takes it back.
+    Away,
+    /// It said no, for this reason.
+    Said(String),
+}
+
 /// `conductor`'s work API, for this sandbox's one project.
 pub trait WorkSource: Send + Sync {
     /// The next run, handed out to this sandbox only; `None` when nothing is queued. A script is
@@ -26,6 +36,10 @@ pub trait WorkSource: Send + Sync {
         &self,
         scripts: Option<&str>,
     ) -> impl Future<Output = Result<Option<Handed>, PortError>> + Send;
+
+    /// Tells `conductor` that this sandbox still has `runs`; one it does not name for a while is
+    /// handed out again.
+    fn hold(&self, runs: &[String]) -> impl Future<Output = Result<(), PortError>> + Send;
 
     fn report(
         &self,
@@ -42,7 +56,7 @@ pub trait CallRoute: Clone + Send + Sync + 'static {
         &self,
         run_id: &str,
         asked: &Asked,
-    ) -> impl Future<Output = Result<Decision, String>> + Send;
+    ) -> impl Future<Output = Result<Decision, Unanswered>> + Send;
 }
 
 /// Why `conductor` did not answer a tool a script asked for.
@@ -102,7 +116,7 @@ pub trait Egress: Clone + Send + Sync + 'static {
         &self,
         request: &Request,
         body: String,
-    ) -> impl Future<Output = Result<Answer, String>> + Send;
+    ) -> impl Future<Output = Result<Answer, Unanswered>> + Send;
 }
 
 /// The ways a run's calls go: asked of `conductor`, then sent through `egress`.
@@ -116,7 +130,7 @@ pub struct Exits<C, E> {
 /// it loads.
 pub trait ComponentSource: Send + Sync {
     /// The bytes of the component the build of `version`, a checked id, kept.
-    fn component(&self, version: &str) -> impl Future<Output = Result<Vec<u8>, PortError>> + Send;
+    fn component(&self, version: &str) -> impl Future<Output = Result<Vec<u8>, Unanswered>> + Send;
 }
 
 /// The component a script began with, as `conductor` keeps it while the script waits, so it goes on

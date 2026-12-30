@@ -18,10 +18,12 @@ use wasmtime::component::{Component, HasSelf, Linker};
 use wasmtime::{Engine, Store, Trap};
 
 use super::super::domain::{
-    Ended, MEMORY_LIMIT_REACHED, NO_COMPONENT, OTHER_COMPONENT, RunLimits, TIME_LIMIT_REACHED,
-    ToolRun, Tools, Work,
+    Ended, MEMORY_LIMIT_REACHED, NO_COMPONENT, OTHER_COMPONENT, RunLimits, Stop,
+    TIME_LIMIT_REACHED, ToolRun, Tools, Work,
 };
-use super::super::ports::{CallRoute, ComponentSource, Egress, Exits, PortError, ToolRuntime};
+use super::super::ports::{
+    CallRoute, ComponentSource, Egress, Exits, PortError, ToolRuntime, Unanswered,
+};
 use super::host::{Project, RunHost};
 use super::kept::Kept;
 use super::limits::Bounded;
@@ -51,7 +53,7 @@ impl<S: ComponentSource> ComponentRuntime<S> {
 
     /// The component `tools` names, loaded on the first run that names it, on a blocking thread
     /// while the runs beside it wait without holding theirs; taken from the cache after.
-    async fn component(&self, tools: &Tools) -> Result<Component, PortError> {
+    async fn component(&self, tools: &Tools) -> Result<Component, Unanswered> {
         match tools {
             Tools::Kept { version, sha256 } => {
                 let cell = self.cell(sha256)?;
@@ -59,12 +61,12 @@ impl<S: ComponentSource> ComponentRuntime<S> {
                     .await
                     .cloned()
             }
-            Tools::Missing => Err(PortError(NO_COMPONENT.to_owned())),
+            Tools::Missing => Err(Unanswered::Said(NO_COMPONENT.to_owned())),
         }
     }
 
     /// Where the component whose SHA-256 is `sha256` is cached, once loaded.
-    fn cell(&self, sha256: &str) -> Result<Arc<OnceCell<Component>>, PortError> {
+    fn cell(&self, sha256: &str) -> Result<Arc<OnceCell<Component>>, Unanswered> {
         let mut loaded = self.loaded.lock().map_err(|_| not_loaded())?;
         Ok(Arc::clone(loaded.entry(sha256.to_owned()).or_default()))
     }
@@ -72,21 +74,26 @@ impl<S: ComponentSource> ComponentRuntime<S> {
     /// The component of `version`, whose SHA-256 is `sha256`: its kept file, found by that name
     /// with no read of its bytes; otherwise read from `conductor`, and compiled and kept only once
     /// its bytes have that SHA-256, so no run loads another.
-    async fn read(&self, version: &str, sha256: &str) -> Result<Component, PortError> {
+    async fn read(&self, version: &str, sha256: &str) -> Result<Component, Unanswered> {
         let (engine, kept, digest) = (self.engine.clone(), self.kept.clone(), sha256.to_owned());
         let found = tokio::task::spawn_blocking(move || kept.find(&engine, &digest)).await;
         if let Ok(Some(component)) = found {
             return Ok(component);
         }
-        let bytes = self.source.component(version).await.map_err(|error| {
-            PortError(format!(
-                "the run's version's component could not be read: {error}"
-            ))
-        })?;
+        let bytes = self
+            .source
+            .component(version)
+            .await
+            .map_err(|error| match error {
+                Unanswered::Away => Unanswered::Away,
+                Unanswered::Said(said) => Unanswered::Said(format!(
+                    "the run's version's component could not be read: {said}"
+                )),
+            })?;
         let (engine, kept, digest) = (self.engine.clone(), self.kept.clone(), sha256.to_owned());
         let compiled = tokio::task::spawn_blocking(move || {
             if crate::digest::sha256(&bytes) != digest {
-                return Err(PortError(OTHER_COMPONENT.to_owned()));
+                return Err(Unanswered::Said(OTHER_COMPONENT.to_owned()));
             }
             kept.compile(&engine, &digest, &bytes)
                 .map_err(|_| not_loaded())
@@ -131,7 +138,16 @@ impl<S: ComponentSource> ToolRuntime for ComponentRuntime<S> {
         exits: Exits<C, E>,
     ) -> Result<ToolRun, PortError> {
         let asked = Instant::now();
-        let component = self.component(&work.tools).await?;
+        let component = match self.component(&work.tools).await {
+            Ok(component) => component,
+            Err(Unanswered::Said(reason)) => return Err(PortError(reason)),
+            Err(Unanswered::Away) => {
+                return Ok(ToolRun {
+                    ended: Ended::Stopped(Stop::Lost),
+                    startup_micros: 0,
+                });
+            }
+        };
         let mut linker = Linker::new(&self.engine);
         Project::add_to_linker::<_, HasSelf<_>>(&mut linker, |host| host)
             .map_err(|_| PortError("the project's tools could not be linked".to_owned()))?;
@@ -160,8 +176,8 @@ impl<S: ComponentSource> ToolRuntime for ComponentRuntime<S> {
     }
 }
 
-fn not_loaded() -> PortError {
-    PortError("the project's tools could not be loaded".to_owned())
+fn not_loaded() -> Unanswered {
+    Unanswered::Said("the project's tools could not be loaded".to_owned())
 }
 
 /// Why a run stopped with `error`, in words a builder can act on; nothing else of the error leaves.

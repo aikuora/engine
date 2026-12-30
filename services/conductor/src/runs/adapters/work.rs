@@ -27,6 +27,7 @@ pub fn internal_router() -> OpenApiRouter<Platform> {
         .routes(routes!(work_handler))
         .routes(routes!(call_handler).layer(DefaultBodyLimit::max(protocol::CALL_MAX_BYTES)))
         .routes(routes!(result_handler))
+        .merge(super::held_runs_routes::router())
         .merge(super::script_work::router())
 }
 

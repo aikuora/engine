@@ -152,11 +152,13 @@ async fn serve(config: ServeConfig) -> Result<(), ServeError> {
     let feed = tokio::spawn(events::serve_feed(pool.clone(), origin, config.retention));
     let turns = tokio::spawn(agents::serve_turns(platform.clone(), pool));
     let expiry = tokio::spawn(governance::serve_expiry(platform.clone()));
+    let lost = tokio::spawn(runs::serve_lost(platform.clone()));
     let internal = axum::serve(internal, internal_api(platform));
     let served = tokio::try_join!(public.into_future(), internal.into_future());
     feed.abort();
     turns.abort();
     expiry.abort();
+    lost.abort();
     served?;
     Ok(())
 }

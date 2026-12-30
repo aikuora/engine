@@ -128,6 +128,14 @@ impl Outcome {
     }
 }
 
+/// How long a run handed out is held for the `sandbox` that runs it before it is taken for lost, unless
+/// it says meanwhile that it still has it, as it does every `HOLD_AGAIN_SECONDS`.
+pub const HELD_SECONDS: u32 = 3 * protocol::HOLD_AGAIN_SECONDS;
+/// The times in a row a run is queued again after it was lost; lost once more, it fails.
+pub const LOST_AT_MOST: i32 = 2;
+/// The output of a run lost too often.
+pub const LOST: &str = "the engine stopped each time while the tool ran, so it was given up";
+
 /// The exact effect the approval of a step covers: the tool, the call it makes, and its facts as
 /// they will leave; none for an empty body. Facts that are no JSON are an error, so an approval
 /// never covers less than leaves.
