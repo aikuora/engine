@@ -1176,6 +1176,8 @@ describe("flows", () => {
         by("tool_call.refused", person),
         by("changes.reviewed", firstId),
         by("changes.approved", secondId),
+        // The answer to a list that did not say what it took out.
+        by("approval.refused", person),
         by("credential.revoked", firstId),
         by("credential.revoked", firstId),
       ]);
