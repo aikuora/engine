@@ -18,14 +18,13 @@ export const GREEDY_MODEL = "claude-haiku-5-5";
 /** How many of its scripts a project's process runs at once, and how many are asked for, over it. */
 const RUN_AT_ONCE = 8;
 const AT_ONCE = 12;
-/** How long three rounds may take: each ends once its last scripts reach their 60 seconds. */
-export const ROUNDS_MS = 15 * 60_000;
-/** Each goes past a limit of its own. */
+/** Each goes past a limit of its own; the one that calls tools comes early, since it takes longest. */
 const GREEDY = [
+  "while True:\n    pass",
+  "for each in range(300):\n    list_notes()",
   "while True:\n    pass",
   "held = []\nwhile True:\n    held.append(bytearray(8 * 1024 * 1024))",
   "while True:\n    print('y' * 1024)",
-  "for each in range(300):\n    list_notes()",
 ];
 
 /** The notes fixture on a model of its own. */

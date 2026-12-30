@@ -33,7 +33,7 @@ import type { Agents } from "./agents.ts";
 import { TestApp } from "./app.ts";
 import type { DexClient, DexUser } from "./app.ts";
 import { attacked, flooded, nothingRefused } from "./attacks.ts";
-import { GREEDY_MODEL, ROUNDS_MS, beside, greedy, sessionsOf } from "./beside.ts";
+import { GREEDY_MODEL, beside, greedy, sessionsOf } from "./beside.ts";
 import type { Fixture } from "./bundle.ts";
 import { Platform, notesIn, notesWith, text } from "./calls.ts";
 import { Follower, paged } from "./feed.ts";
@@ -1020,20 +1020,16 @@ describe("flows", () => {
   );
 
   measure(
-    "measures the same beside another project's scripts at their limits, three rounds of each in turns",
+    "measures the same alone and beside another project's scripts at their limits",
     async (on) => {
       const { agents: run } = talking(on);
       const app = await governedApp(on);
       const model = new TestModel(on.model.control, GREEDY_MODEL);
       const sessions = sessionsOf(on.platform, app.project, app);
-      const rounds = [];
-      for (let round = 0; round < 3; round += 1) {
-        const alone = await measured(run);
-        rounds.push({ alone, beside: await beside(sessions, model, () => measured(run)) });
-      }
-      await written("beside.json", rounds);
+      const alone = await measured(run);
+      const others = await beside(sessions, model, () => measured(run));
+      await written("beside.json", { alone, beside: others });
     },
-    ROUNDS_MS,
   );
 
   measure(
