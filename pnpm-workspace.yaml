@@ -13,3 +13,5 @@ overrides:
   # versions jco 1.43.0 and ComponentizeJS 0.25.0 ask for.
   tar: 8.2.3
   minimatch: 11.0.30
+  # The version without the advisory of the one orval 8.53.0 asks for exactly.
+  orval>js-yaml: 4.3.3
