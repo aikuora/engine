@@ -18,12 +18,12 @@ const DECRYPT: &str = "/v1/transit/decrypt/aikuora-master";
 const DONE: u16 = 200;
 
 #[derive(Clone)]
-pub struct OpenBaoTransit {
+pub struct OpenBaoMasterKey {
     client: Link,
     token: Arc<str>,
 }
 
-impl OpenBaoTransit {
+impl OpenBaoMasterKey {
     /// `OpenBao` through `client`, with `token`.
     pub fn new(client: Link, token: &str) -> Self {
         Self {
@@ -74,7 +74,7 @@ struct Opened {
     plaintext: String,
 }
 
-impl MasterKey for OpenBaoTransit {
+impl MasterKey for OpenBaoMasterKey {
     async fn wrap(&self, private: &PrivateKey) -> Result<Wrapped, MasterKeyError> {
         let plaintext = STANDARD.encode(private.reveal());
         let answer = self

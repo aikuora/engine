@@ -34,7 +34,7 @@ configuration: each one it opens is sealed. It refuses to start when a setting i
 ```mermaid
 flowchart LR
   http["http adapters: each route answers one caller"]
-  callers["callers: admit"]
+  callers["callers: admit_caller"]
   keys["keys: project_key, open"]
   credentials["credentials: store_sealed, delete_sealed, open_credential"]
   postgres[("PostgreSQL: project_key, sealed_credential, spent_ticket, spent_request")]
@@ -52,14 +52,15 @@ flowchart LR
 **callers** knows `conductor` and `egress` by the SHA-256 of their service keys, which PostgreSQL
 computes at start and for each request, and admits a request only when its
 `Authorization: Bearer` key is the one its route answers: no known key is `401`, the other
-caller's key is `403`. Interface: `admit`, `known`, `Caller`, `Callers`, `PgHasher`.
+caller's key is `403`. Interface: `admit_caller`, `know_callers`,
+`Caller`, `Callers`, `PostgresHasher`.
 
 **keys** owns `project_key`: one X25519 key pair per project, made the first time `conductor` asks
 for it. Only its public key is kept in clear; the private key is kept wrapped by OpenBao's Transit
 engine with the master key `aikuora-master`, through the `link` crate, and is unwrapped at every
 opening and never cached. Sealing is HPKE in base mode with DHKEM(X25519, HKDF-SHA256),
-HKDF-SHA256 and AES-128-GCM, and an empty AAD. Interface: `router`, `Keys`, `KeysError`,
-`Sealing`, `OpenBaoTransit`, `PgKeys`.
+HKDF-SHA256 and AES-128-GCM, and an empty AAD. Interface: `router`, `Keys`,
+`OpenSealedError`, `Sealing`, `OpenBaoMasterKey`, `PostgresKeyStore`.
 
 **credentials** owns `sealed_credential`, `spent_ticket` and `spent_request`. It stores one sealed credential per
 request, of at most 4 KiB, under its entry (a connector's name, an OIDC provider's issuer, or a
