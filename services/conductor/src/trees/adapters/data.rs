@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
 use jsonschema::{PatternOptions, Validator};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use super::super::domain::screen::Component;
 use super::super::ports::DataCheck;
@@ -52,7 +52,8 @@ pub fn check_schema(schema: &Map<String, Value>) -> Result<(), String> {
 }
 
 /// `schema` without the keywords that gather errors, in it and in each schema it holds: what breaks
-/// it breaks `schema` too, and it stops at the first error.
+/// it breaks `schema` too, and it stops at the first error. A choice between one form and nothing,
+/// as an optional field is written, is kept as that form.
 fn stopping(schema: &Value) -> Value {
     let Value::Object(keywords) = schema else {
         return schema.clone();
@@ -60,21 +61,51 @@ fn stopping(schema: &Value) -> Value {
     let kept = keywords
         .iter()
         .filter(|(keyword, _)| !GATHERING.contains(&keyword.as_str()));
-    kept.map(|(keyword, held)| {
-        let held = match (keyword.as_str(), held) {
-            ("properties", Value::Object(fields)) => fields
-                .iter()
-                .map(|(name, field)| (name.clone(), stopping(field)))
-                .collect(),
-            ("allOf" | "prefixItems", Value::Array(schemas)) => {
-                schemas.iter().map(stopping).collect()
-            }
-            ("additionalProperties" | "items" | "propertyNames", held) => stopping(held),
-            (_, held) => held.clone(),
-        };
-        (keyword.clone(), held)
-    })
-    .collect()
+    let mut kept: Map<String, Value> = kept
+        .map(|(keyword, held)| (keyword.clone(), stopping_within(keyword, held)))
+        .collect();
+    if let Some(form) = keywords.get("anyOf").and_then(optional) {
+        let all = kept
+            .entry("allOf")
+            .or_insert_with(|| Value::Array(Vec::new()));
+        all.as_array_mut()
+            .into_iter()
+            .for_each(|all| all.push(form.clone()));
+    }
+    Value::Object(kept)
+}
+
+/// What the keyword `keyword` holds, each schema in it as `stopping` leaves it.
+fn stopping_within(keyword: &str, held: &Value) -> Value {
+    match (keyword, held) {
+        ("properties", Value::Object(fields)) => fields
+            .iter()
+            .map(|(name, field)| (name.clone(), stopping(field)))
+            .collect(),
+        ("allOf" | "prefixItems", Value::Array(schemas)) => schemas.iter().map(stopping).collect(),
+        ("additionalProperties" | "items" | "propertyNames", held) => stopping(held),
+        (_, held) => held.clone(),
+    }
+}
+
+/// The one form of `forms` beside `null`, taking `null` too; none when there are more, or when it
+/// says more of a `null` than its type.
+fn optional(forms: &Value) -> Option<Value> {
+    let null = json!({"type": "null"});
+    let [form, other] = forms.as_array()?.as_slice() else {
+        return None;
+    };
+    let form = if *other == null { form } else { return None };
+    let kind = form.get("type").filter(|kind| kind.is_string())?;
+    if ["allOf", "const", "enum"]
+        .iter()
+        .any(|each| form.get(each).is_some())
+    {
+        return None;
+    }
+    let mut widened = stopping(form);
+    widened["type"] = json!([kind, "null"]);
+    Some(widened)
 }
 
 /// Why `data` breaks `schema`: the field and the rule, never the value.

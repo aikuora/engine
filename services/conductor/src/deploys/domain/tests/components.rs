@@ -172,7 +172,7 @@ fn a_tool_named_show_is_refused_only_beside_components() {
     refused_with("/agents/0/components", json!("ticket"), "invalid type");
 }
 
-/// Criterion 2: no datum the component does not declare has a place to hide in one it does.
+/// No datum the component does not declare has a place to hide in one it does.
 #[test]
 fn every_value_says_what_it_takes_and_what_a_schema_library_writes_is_accepted() {
     let field = "/components/0/data/properties/lines/items/properties";

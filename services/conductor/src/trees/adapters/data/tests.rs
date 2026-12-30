@@ -1,7 +1,5 @@
 use std::time::{Duration, Instant};
 
-use serde_json::json;
-
 use super::*;
 
 /// A component whose data has the field `field`, of `schema`.
@@ -137,4 +135,19 @@ fn a_schema_that_fails_everywhere_takes_neither_time_nor_memory_without_end() {
         why.unwrap_err().contains("array"),
         "a plain rule is still named"
     );
+}
+
+#[test]
+fn what_is_wrong_inside_an_optional_object_is_named() {
+    let customer = json!({"anyOf": [
+        {"type": "object", "properties": {"id": {"type": "string"}}, "additionalProperties": false},
+        {"type": "null"}
+    ]});
+    assert_eq!(fits(&customer, &Value::Null), Ok(()));
+    assert_eq!(fits(&customer, &json!({"id": "a"})), Ok(()));
+    let why = fits(&customer, &json!({"id": "a", "days": "a secret"})).unwrap_err();
+    assert!(why.contains("`/field`") && why.contains("days"), "{why}");
+    assert!(!why.contains("a secret"), "{why}");
+    let why = fits(&customer, &json!({"id": 1})).unwrap_err();
+    assert!(why.contains("`/field/id`"), "{why}");
 }
