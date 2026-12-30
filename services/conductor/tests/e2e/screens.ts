@@ -30,7 +30,7 @@ export async function aScreenIsShown(run: Agents, as: Sent): Promise<void> {
   const talk = await Talk.open(run.app, AGENT);
   const shown = await show(run, talk, [
     { kind: "collection", columns: ["text", "pinned"], rows: [[SHOWN, true]] },
-    { kind: "component", name: "note", data: { text: SHOWN } },
+    { kind: "note", data: { text: SHOWN } },
   ]);
   expect(talk.kinds(shown)).toEqual(["message", "answer", "answer", "turn_ended"]);
   const { text, tree } = talk.one(shown, "answer");
@@ -55,7 +55,7 @@ export async function aScreenIsShown(run: Agents, as: Sent): Promise<void> {
 
   for (const part of [
     { kind: "text", text: SHOWN, onClick: "alert(1)" },
-    { kind: "component", name: "note", data: { text: "a", owner: SHOWN } },
+    { kind: "note", data: { text: "a", owner: SHOWN } },
   ]) {
     const refused = await show(run, talk, [part]);
     expect(talk.kinds(refused)).toEqual(["message", "tree_refused", "answer", "turn_ended"]);

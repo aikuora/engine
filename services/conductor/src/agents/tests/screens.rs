@@ -196,7 +196,7 @@ async fn an_agent_without_components_shows_a_table_and_no_component_in_postgres(
     assert_eq!(agents.offered(), ["add_note", "show"]);
     let events = agents.events(&session).await;
     assert!(events[1]["event"]["tree"].is_object());
-    let note = json!({"content": [{"kind": "component", "name": "note", "data": {"id": 1}}]});
+    let note = json!({"content": [{"kind": "note", "data": {"id": 1}}]});
     let session = agents.showed(note).await;
     assert_eq!(agents.kinds(&session).await[1], "tree_refused");
 }
@@ -205,8 +205,7 @@ async fn an_agent_without_components_shows_a_table_and_no_component_in_postgres(
 #[tokio::test]
 async fn a_component_is_shown_with_the_data_it_declares_and_no_other_in_postgres() {
     let agents = agents_platform_of(&showing()).await;
-    let note =
-        |data: Value| json!({"content": [{"kind": "component", "name": "note", "data": data}]});
+    let note = |data: Value| json!({"content": [{"kind": "note", "data": data}]});
     let session = agents.showed(note(json!({"id": 7, "text": MARK}))).await;
     let answer = agents.events(&session).await[1]["event"].clone();
     let drawn = &answer["tree"]["message"]["createSurface"]["components"][1];

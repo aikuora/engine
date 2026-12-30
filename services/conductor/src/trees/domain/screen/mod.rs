@@ -4,6 +4,7 @@
 //! limits; the A2UI message an app draws and the text form are written from them, never copied.
 
 mod message;
+mod one;
 mod read;
 mod text;
 
@@ -42,7 +43,8 @@ pub const KINDS: [&str; 8] = [
     "action",
     "media",
 ];
-/// The kind a part of the builder's own says it is.
+/// The kind a part of the builder's own said it was, with its name beside it, before its name was its
+/// kind: a model may still write it so.
 pub const COMPONENT: &str = "component";
 
 /// The largest input of `show`, in bytes of compact JSON.
@@ -111,8 +113,8 @@ pub struct Collection {
     pub rows: Vec<Vec<Value>>,
 }
 
-/// Why a screen is refused: where, as a path of the input the model wrote, and what is wrong there,
-/// never with a value it wrote.
+/// Why a screen is refused: where, as a path of the one form of what the model wrote, and what is
+/// wrong there, never with a value it wrote.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refused {
     pub at: String,

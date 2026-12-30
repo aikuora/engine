@@ -3,30 +3,30 @@
 
 use serde_json::{Map, Value};
 
+use super::one::one;
 use super::text::text;
 use super::{
-    COLUMNS_MAX, COMPONENT, Collection, Component, DATA_LEVELS_MAX, Datum, INPUT_MAX_BYTES,
-    PARTS_MAX, Part, Refused, Screen, TEXT_MAX_CHARS, TITLE_MAX_CHARS, Titled,
+    COLUMNS_MAX, Collection, Component, DATA_LEVELS_MAX, Datum, INPUT_MAX_BYTES, PARTS_MAX, Part,
+    Refused, Screen, TEXT_MAX_CHARS, TITLE_MAX_CHARS, Titled,
 };
 
-/// The parts each holder takes: a record only what says one thing, a group no other group.
-const IN_RECORD: [&str; 3] = ["text", "value", COMPONENT];
-const IN_GROUP: [&str; 5] = ["text", "value", "record", "collection", COMPONENT];
-const IN_SCREEN: [&str; 6] = ["text", "value", "record", "collection", COMPONENT, "group"];
+/// The kinds of the engine each holder takes, beside the agent's components: a record only what
+/// says one thing, a group no other group.
+const IN_RECORD: [&str; 2] = ["text", "value"];
+const IN_GROUP: [&str; 4] = ["text", "value", "record", "collection"];
+const IN_SCREEN: [&str; 5] = ["text", "value", "record", "collection", "group"];
 
 /// The screen `input` says, showing only `components`, whose data `fits` checks against its
-/// schema; loose values are gathered into records.
+/// schema; loose values are gathered into records. Each limit is of its one form, and the size of
+/// what the model wrote too.
 pub fn read(
     input: &Value,
     components: &[Component],
     fits: &impl Fn(&Component, &Value) -> Result<(), String>,
 ) -> Result<Screen, Refused> {
-    if input.to_string().len() > INPUT_MAX_BYTES {
-        return Err(Refused::new(
-            "",
-            format!("it has over {INPUT_MAX_BYTES} bytes; show less"),
-        ));
-    }
+    small(input)?;
+    let input = &one(input, components);
+    small(input)?;
     let mut reading = Reading {
         components,
         fits,
@@ -44,6 +44,16 @@ pub fn read(
         return Err(Refused::new("content", "it says nothing"));
     }
     Ok(screen)
+}
+
+fn small(input: &Value) -> Result<(), Refused> {
+    if input.to_string().len() > INPUT_MAX_BYTES {
+        return Err(Refused::new(
+            "",
+            format!("it has over {INPUT_MAX_BYTES} bytes; show less"),
+        ));
+    }
+    Ok(())
 }
 
 /// One object of the input: where it is, and its fields, all known.
@@ -201,7 +211,7 @@ impl<F: Fn(&Component, &Value) -> Result<(), String>> Reading<'_, F> {
         Ok(())
     }
 
-    /// The `content` of `fields`, each part of a kind `taken` names.
+    /// The `content` of `fields`, each part a component or of a kind `taken` names.
     fn parts(&mut self, fields: &Fields<'_>, taken: &[&str]) -> Result<Vec<Part>, Refused> {
         let at = fields.at("content");
         fields
@@ -215,10 +225,16 @@ impl<F: Fn(&Component, &Value) -> Result<(), String>> Reading<'_, F> {
     fn part(&mut self, at: &str, value: &Value, taken: &[&str]) -> Result<Part, Refused> {
         self.count(at, 1)?;
         let kind = value.get("kind").and_then(Value::as_str).unwrap_or("");
+        let components = self.components;
+        if let Some(declared) = components.iter().find(|each| each.name == kind) {
+            return self.component(at, value, declared);
+        }
         if !taken.contains(&kind) {
+            let own = components.iter().map(|each| each.name.as_str());
+            let kinds: Vec<&str> = taken.iter().copied().chain(own).collect();
             return Err(Refused::new(
                 at,
-                format!("its `kind` is not one of {}", taken.join(", ")),
+                format!("its `kind` is not one of {}", kinds.join(", ")),
             ));
         }
         match kind {
@@ -228,8 +244,7 @@ impl<F: Fn(&Component, &Value) -> Result<(), String>> Reading<'_, F> {
             "value" => datum(at, value).map(Part::Value),
             "record" => self.titled(at, value, &IN_RECORD).map(Part::Record),
             "group" => self.group(at, value).map(Part::Group),
-            "collection" => self.collection(at, value).map(Part::Collection),
-            _ => self.component(at, value),
+            _ => self.collection(at, value).map(Part::Collection),
         }
     }
 
@@ -265,22 +280,8 @@ impl<F: Fn(&Component, &Value) -> Result<(), String>> Reading<'_, F> {
         })
     }
 
-    fn component(&self, at: &str, value: &Value) -> Result<Part, Refused> {
-        let fields = Fields::of(at, value, &["kind", "name", "data"])?;
-        let name = fields.text("name", TITLE_MAX_CHARS)?;
-        let Some(declared) = self.components.iter().find(|each| each.name == name) else {
-            let names: Vec<&str> = self
-                .components
-                .iter()
-                .map(|each| each.name.as_str())
-                .collect();
-            let why = if names.is_empty() {
-                "this agent has no component".to_owned()
-            } else {
-                format!("it is not one of {}", names.join(", "))
-            };
-            return Err(Refused::new(&fields.at("name"), why));
-        };
+    fn component(&self, at: &str, value: &Value, declared: &Component) -> Result<Part, Refused> {
+        let fields = Fields::of(at, value, &["kind", "data"])?;
         let at = fields.at("data");
         let Some(data) = fields.fields.get("data") else {
             return Err(fields.missing("data"));
@@ -296,7 +297,7 @@ impl<F: Fn(&Component, &Value) -> Result<(), String>> Reading<'_, F> {
         })?;
         match data {
             Value::Object(data) => Ok(Part::Component {
-                name,
+                name: declared.name.clone(),
                 data: data.clone(),
             }),
             _ => Err(Refused::new(&at, "it is not an object")),

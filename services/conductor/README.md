@@ -778,6 +778,20 @@ screen.
   component's data over 8 levels or not of its schema (checked with `jsonschema`, each pattern in
   linear time and at most 64 KiB once prepared), or a message over 512 KiB is refused. Values
   written outside a record are gathered into one.
+- **A small model does not always write the form it is asked for.** Each form below can mean only one
+  thing, so it is written in that form before the checks, which stay the same:
+
+  | What the model wrote | Read as |
+  |---|---|
+  | A component as `component`, with its `name` | The component, whose `kind` is its name |
+  | A component's own `kind`, with that same `name` | The same, without `name` |
+  | One part in place of the screen's `content` | A `content` with that part |
+  | One part as the whole input | The same |
+  | One part under the name of its kind or its component, alone or beside `title` | The same, with that title |
+  | A list or an object as JSON text, where no text fits | What the text says, opened once |
+
+  A text inside a component's data is never opened. What could mean two things is refused. Nothing is
+  guessed, left out or filled in.
 - **A screen that is read** is told as an `answer`, the event every app shows: its `text` is the whole
   screen as text, never empty, and its `tree` the same screen as one A2UI 1.0 `createSurface`, which an
   app that draws it puts in place of the text. It comes whole, in one event and in no live piece. The
