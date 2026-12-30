@@ -3,8 +3,8 @@
 # Fixed versions of the componentize toolchain's own dependencies, which carry advisories at the
 # versions ComponentizeJS 0.25.0 and the jco it brings ask for.
 overrides:
-  tar: 8.1.12
-  minimatch: 11.0.12
+  tar: 8.2.3
+  minimatch: 11.0.30
   # What the toolchain asks for and compiling a bundle never loads, left out of the image: other
   # versions and engines of ComponentizeJS, and what jco's own commands bundle, type and optimize
   # with. One that a new version of the toolchain starts to import fails the image's build, which
