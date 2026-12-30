@@ -16,8 +16,9 @@ use crate::{Choice, ModelFailure, ModelProvider, Recorded, one_of};
 
 /// The largest model call a request may carry, as JSON, in bytes.
 pub const MODEL_CALL_MAX_BYTES: usize = 8 * 1024 * 1024;
-/// The most tools a call offers: as many as an agent may, and the one that runs a script.
-pub const MODEL_CALL_TOOLS_MAX: usize = 65;
+/// The most tools a call offers: as many as an agent may, the one that runs a script and the one
+/// that shows a screen.
+pub const MODEL_CALL_TOOLS_MAX: usize = 66;
 /// The most output tokens a call may ask for.
 pub const OUTPUT_TOKENS_MAX: u32 = 65_536;
 

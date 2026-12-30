@@ -1,5 +1,6 @@
 //! What the model reads in a turn: the agent's instructions, each earlier turn as its message and
-//! one answer that names each tool it ran and how that ended, never a tool's output, then the
+//! one answer that names each tool it ran and how that ended, never a tool's output, with the text
+//! form of each screen it showed, up to a limit, then the
 //! current turn whole, with the tools the turn offers.
 
 use std::collections::HashMap;
@@ -8,10 +9,12 @@ use protocol::{Message, ModelCall, Tool, ToolResult};
 use serde_json::Value;
 
 use crate::runs::RUN_SCRIPT;
+use crate::trees::{SHOW, cut};
 
 use super::AgentSpec;
 use super::attempts::Answer;
 use super::events::{Event, Kept};
+use super::tools::Ran;
 
 /// The most messages a model call carries, as the outbound requests contract allows.
 const MESSAGES_MAX: usize = 1024;
@@ -20,6 +23,10 @@ const TURN_MESSAGES_MAX: usize = 1 + 2 * 16;
 /// The most earlier turns the model reads, the newest ones, each two messages.
 const EARLIER_TURNS_MAX: usize = (MESSAGES_MAX - TURN_MESSAGES_MAX) / 2;
 
+/// The most bytes of one earlier screen the model reads, and of all of them, the newest first.
+const SCREEN_MAX_BYTES: usize = 4 * 1024;
+const SCREENS_MAX_BYTES: usize = 32 * 1024;
+
 /// An answer of the current turn, with what each tool it chose gave.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Done {
@@ -27,14 +34,43 @@ pub struct Done {
     pub results: Vec<ToolResult>,
 }
 
+/// What an earlier turn did: how a tool ended, or a screen it showed, as text.
+enum Line {
+    Ended(String),
+    Screen(String),
+}
+
+impl Line {
+    fn said(self) -> String {
+        match self {
+            Self::Ended(line) => line,
+            Self::Screen(text) => format!("[{SHOW} gave the person this screen]\n{text}"),
+        }
+    }
+}
+
 /// What an earlier turn said: its message, a line per tool it ran, and how it ended.
 #[derive(Default)]
 struct Earlier {
     turn: u32,
     message: String,
-    ran: Vec<String>,
+    ran: Vec<Line>,
     answer: Option<String>,
     ended: Option<String>,
+}
+
+/// How the tool, the script or the refused screen `event` ends went, if it ends one; `tools` names
+/// each by its tool call.
+fn ended_line(event: &Event, tools: &HashMap<String, String>) -> Option<Line> {
+    let (id, ran) = Ran::of_event(event)?;
+    let tool = match event {
+        Event::TreeRefused { .. } => SHOW,
+        _ => tools.get(id).map_or("a tool", String::as_str),
+    };
+    Some(Line::Ended(match ran {
+        Ran::Returned(_) => format!("[{tool} returned]"),
+        Ran::Failed(error) => format!("[{tool} failed: {}]", error.code),
+    }))
 }
 
 impl Earlier {
@@ -49,22 +85,11 @@ impl Earlier {
             Event::Script { tool_call_id, .. } => {
                 tools.insert(tool_call_id.clone(), RUN_SCRIPT.to_owned());
             }
-            Event::ToolResult {
-                tool_call_id,
-                error,
+            Event::Answer {
+                text,
+                tree: Some(_),
                 ..
-            }
-            | Event::ScriptEnded {
-                tool_call_id,
-                error,
-                ..
-            } => {
-                let tool = tools.get(tool_call_id).map_or("a tool", String::as_str);
-                self.ran.push(match error {
-                    None => format!("[{tool} returned]"),
-                    Some(error) => format!("[{tool} failed: {}]", error.code),
-                });
-            }
+            } => self.ran.push(Line::Screen(text.clone())),
             Event::Answer { text, .. } => self.answer = Some(text.clone()),
             Event::TurnEnded { reason, .. } if reason == "answered" => {
                 self.ended = Some(self.answer.clone().unwrap_or_default());
@@ -72,7 +97,7 @@ impl Earlier {
             Event::TurnEnded { reason, .. } => {
                 self.ended = Some(format!("[the turn ended: {reason}]"));
             }
-            Event::AttemptDropped { .. } | Event::ToolWaiting { .. } => {}
+            _ => self.ran.extend(ended_line(event, tools)),
         }
     }
 
@@ -83,7 +108,8 @@ impl Earlier {
         let text = if self.ran.is_empty() {
             ended
         } else {
-            format!("{}\n\n{ended}", self.ran.join("\n"))
+            let ran: Vec<String> = self.ran.into_iter().map(Line::said).collect();
+            format!("{}\n\n{ended}", ran.join("\n"))
         };
         [
             Message::User { text: self.message },
@@ -114,6 +140,21 @@ fn earlier(past: &[Kept], current: u32) -> Vec<Earlier> {
     turns
 }
 
+/// Cuts the screens of `turns` to what the model reads of them, the newest whole before the older.
+fn cut_screens(turns: &mut [Earlier]) {
+    let mut left = SCREENS_MAX_BYTES;
+    for line in turns
+        .iter_mut()
+        .rev()
+        .flat_map(|turn| turn.ran.iter_mut().rev())
+    {
+        if let Line::Screen(text) = line {
+            *text = cut(text, left.min(SCREEN_MAX_BYTES));
+            left = left.saturating_sub(text.len());
+        }
+    }
+}
+
 /// The message of the turn `current`, as `past` keeps it.
 pub fn message_of(past: &[Kept], current: u32) -> Option<&str> {
     past.iter()
@@ -140,6 +181,7 @@ pub fn conversation(
         dropped = dropped.max(turns.len() / 2);
     }
     turns.drain(..dropped);
+    cut_screens(&mut turns);
     let mut messages: Vec<Message> = turns.into_iter().flat_map(Earlier::messages).collect();
     messages.push(Message::User {
         text: message_of(past, current).unwrap_or_default().to_owned(),
@@ -168,6 +210,7 @@ mod tests {
     use protocol::{Choice, Finish, ModelProvider, ProviderKind, Returned};
     use serde_json::json;
 
+    use super::super::events::AnswerTree;
     use super::*;
 
     fn kept(turn: u32, event: Event) -> Kept {
@@ -211,6 +254,7 @@ mod tests {
             output: 8192,
             tools: Vec::new(),
             scripts: false,
+            shows: super::super::Shows::new("v1", "assistant", Vec::new()),
         }
     }
 
@@ -245,6 +289,7 @@ mod tests {
         let answer = Event::Answer {
             text: "Added.".to_owned(),
             finish: "stop".to_owned(),
+            tree: None,
         };
         vec![
             message(1, "add a note secret"),
@@ -347,5 +392,44 @@ mod tests {
             call.messages[1],
             assistant("[a tool failed: no_grant]\n\n[the turn did not end]")
         );
+    }
+
+    fn screen(turn: u32, text: String) -> Kept {
+        let tree = AnswerTree {
+            id: String::new(),
+            version: 1,
+            message: Value::Null,
+            tool_call_id: format!("t{turn}/a1/c1"),
+        };
+        let event = Event::Answer {
+            text,
+            finish: "tool_calls".to_owned(),
+            tree: Some(tree),
+        };
+        kept(turn, event)
+    }
+
+    #[test]
+    fn a_later_turn_reads_what_the_agent_showed_the_newest_first_up_to_a_limit() {
+        let line = "id: 1\n";
+        let long = line.repeat(2 * SCREEN_MAX_BYTES / line.len());
+        let mut past = Vec::new();
+        for turn in 1..=10 {
+            past.extend([message(turn, "Show it."), screen(turn, long.clone())]);
+            past.push(ended(turn, "answered"));
+        }
+        past.extend([message(11, "And now?"), screen(11, "id: 42".to_owned())]);
+        past.extend([ended(11, "answered"), message(12, "What did I see?")]);
+        let call = conversation(&agent(), &[], (&past, 12), &[], false);
+        let read = |turn: usize| match &call.messages[2 * turn - 1] {
+            Message::Assistant { text, .. } => text.as_str(),
+            other => panic!("not an answer: {other:?}"),
+        };
+        assert_eq!(read(11), "[show gave the person this screen]\nid: 42\n\n");
+        assert!(read(10).len() < SCREEN_MAX_BYTES + 100);
+        assert!(read(10).contains("id: 1\nid: 1"));
+        assert!(read(10).contains("more lines were shown]"));
+        assert!(!read(1).contains("id: 1"), "past the limit of them all");
+        assert!(read(1).contains("more lines were shown]"));
     }
 }

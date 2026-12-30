@@ -7,10 +7,13 @@ use serde_json::{Value, json};
 
 use super::super::application::{Loop, Taken, take_up};
 use super::super::domain::{AgentSpec, Event, KeptAttempt, ModelStep, Stop, ToolStep};
-use super::super::ports::{Deployed, KeyState, Keys, Steps, ToolRun, Tools, TurnError, TurnStore};
+use super::super::ports::{
+    Deployed, KeyState, Keys, Screens, Steps, ToolRun, Tools, TurnError, TurnStore,
+};
 use super::{Agents, Reply, agents_platform, says};
 use crate::database::StoreError;
 use crate::ids::{AgentSessionId, ProjectId};
+use crate::trees::{Component, Refused, Screen};
 
 /// Twice as many looks as the platform's pool holds connections.
 const CONNECTIONS_LOOKED_ON: usize = 20;
@@ -64,6 +67,7 @@ async fn a_replica_that_lost_its_lease_mid_turn_writes_nothing_more_in_postgres(
     let event = Event::Answer {
         text: "Stale.".to_owned(),
         finish: "stop".to_owned(),
+        tree: None,
     };
     let store = &agents.platform.agents;
     let written = store.append(&lost, (1, "t1/a1/answer"), &event).await;
@@ -243,6 +247,12 @@ impl Tools for OutcomeAfterRead<'_> {
         step: (&AgentSessionId, &ToolStep),
     ) -> Result<Option<ToolRun>, StoreError> {
         self.0.platform.request_script(project, script, step).await
+    }
+}
+
+impl Screens for OutcomeAfterRead<'_> {
+    async fn screen(&self, components: &[Component], input: &Value) -> Result<Screen, Refused> {
+        self.0.platform.screen(components, input).await
     }
 }
 

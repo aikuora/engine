@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Project manifest",
-  "description": "What a project declares: every connector its tools call, every tool, and its agents with the\nmodels and model providers they run on.",
+  "description": "What a project declares: every connector its tools call, every tool, and its agents with the\nmodels and model providers they run on and the components they show.",
   "type": "object",
   "properties": {
     "agents": {
@@ -11,6 +11,13 @@
         "$ref": "#/$defs/Agent"
       },
       "maxItems": 16
+    },
+    "components": {
+      "description": "The builder's own parts of a screen, which the app draws.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Component"
+      }
     },
     "connectors": {
       "type": "array",
@@ -53,6 +60,9 @@
     {
       "agents": [
         {
+          "components": [
+            "note"
+          ],
           "description": "Keeps the user's notes.",
           "instructions": "Add a note when asked to.",
           "model": "standard",
@@ -60,6 +70,25 @@
           "tools": [
             "add_note"
           ]
+        }
+      ],
+      "components": [
+        {
+          "data": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "additionalProperties": false,
+            "properties": {
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "text"
+            ],
+            "type": "object"
+          },
+          "description": "One of the user's notes.",
+          "name": "note"
         }
       ],
       "connectors": [
@@ -131,6 +160,14 @@
       "description": "An agent: what it is for, its instructions, the model it runs on and the tools it may use.",
       "type": "object",
       "properties": {
+        "components": {
+          "description": "The names of the components it may show, beside the tables and records every agent shows.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 32
+        },
         "description": {
           "type": "string",
           "maxLength": 1024,
@@ -170,6 +207,34 @@
         "instructions",
         "model",
         "tools"
+      ]
+    },
+    "Component": {
+      "description": "A part of a screen of the builder's own: an agent shows it with data of its schema, and the app\ndraws it.",
+      "type": "object",
+      "properties": {
+        "data": {
+          "description": "Its data as a JSON Schema object (Draft 2020-12), at most 16 KiB, that says all it takes:\nevery object in it takes no field it does not name, every list says its `items`, and every\nother value its `type`, its `enum` or its `const`. It has no `$ref`, at most 16 levels, at\nmost 64 formats and at most 16 patterns, each one a linear match can check: no lookaround\nand no backreference.",
+          "type": "object",
+          "additionalProperties": true
+        },
+        "description": {
+          "description": "What it is for, by which a model chooses it.",
+          "type": "string",
+          "maxLength": 1024,
+          "minLength": 1
+        },
+        "name": {
+          "description": "Its name, which is none of the kinds of part every agent shows: `text`, `value`, `group`,\n`record`, `collection`, `field`, `action`, `media` and `component`.",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "description",
+        "data"
       ]
     },
     "Connector": {

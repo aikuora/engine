@@ -38,6 +38,8 @@ pub struct Tool {
 /// The phrases it knows by heart: `add a note <text>` and `list my notes`.
 const ADD_PHRASE: &str = "add a note ";
 const LIST_PHRASE: &str = "list my notes";
+/// The tool an agent shows a screen with: a word of too many messages, so only `/show` calls it.
+const SHOW: &str = "show";
 
 /// The answer to `asked`: a tool's result is answered with that result, and a person's text with
 /// the first of these that applies: a phrase it knows, a tool called with `/`, a tool it names, or
@@ -183,11 +185,12 @@ fn text_field(schema: &Value) -> Option<&str> {
 
 /// The tool `message` names, by its name or by its name's words in a row, in any case, and the
 /// rest of the message. Of several, the one named first; of those named at the same place, the one
-/// whose name has more words; and then the one the request lists first.
+/// whose name has more words; and then the one the request lists first. Never `show`.
 fn named<'a>(message: &str, tools: &'a [Tool]) -> Option<(&'a Tool, String)> {
     let said = words(message);
     let (at, Reverse(count), tool) = tools
         .iter()
+        .filter(|tool| tool.name != SHOW)
         .filter_map(|tool| {
             let name = words(&tool.name);
             // A name with no words is named by nothing, and no window is empty.
@@ -347,6 +350,17 @@ mod tests {
         for message in ["water the fern", "waterfern hall", "water ferns", "ok"] {
             assert!(told(message, tools()).contains("test model"), "{message}");
         }
+    }
+
+    #[test]
+    fn a_screen_is_shown_only_when_asked_with_its_slash() {
+        let listed = || vec![tool("show", json!({})), tool("fern", json!({}))];
+        assert_eq!(chosen("show the fern", listed()).0, "fern");
+        assert!(told("show it", listed()).contains("test model"));
+        assert_eq!(
+            chosen(r#"/show {"content": []}"#, listed()),
+            ("show".to_owned(), json!({"content": []}))
+        );
     }
 
     #[test]

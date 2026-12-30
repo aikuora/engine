@@ -6,6 +6,7 @@ use protocol::MANIFEST_MAX_BYTES;
 use serde_json::Value;
 
 use super::agents::check_agents;
+use super::components::check_components;
 use super::manifest::{FORMAT, INPUT_MAX_BYTES, Manifest};
 
 /// The most connectors, endpoints of a connector, tools and endpoints a tool uses.
@@ -113,6 +114,7 @@ fn check(manifest: &Manifest) -> Result<(), String> {
     for tool in &manifest.tools {
         check_tool(manifest, tool)?;
     }
+    check_components(manifest)?;
     check_agents(manifest)
 }
 

@@ -21,10 +21,14 @@ use crate::runs::{
     session_run, session_runs, session_script_calls,
 };
 
-use super::super::domain::{AgentSpec, Answer, KeptAttempt, ModelStep, ToolStep, turn_prefix};
+use crate::trees::{Component, Refused, SchemaCheck, Screen, check_screen};
+
+use super::super::domain::{
+    AgentSpec, Answer, KeptAttempt, ModelStep, Shows, ToolStep, turn_prefix,
+};
 use super::super::ports::{
-    CallTrace, Deployed, KeyState, Keys, ModelTrace, Refusals, RunTrace, SessionStore, Steps,
-    ToolRun, Tools, Traces,
+    CallTrace, Deployed, KeyState, Keys, ModelTrace, Refusals, RunTrace, Screens, SessionStore,
+    Steps, ToolRun, Tools, Traces,
 };
 
 impl Refusals for Platform {
@@ -43,6 +47,8 @@ impl Deployed for Platform {
         let Some(newest) = newest_agent(&self.deploys, project, name).await? else {
             return Ok(None);
         };
+        let components = newest.components.into_iter().map(component).collect();
+        let shows = Shows::new(newest.version.as_str(), &newest.agent.name, components);
         let tools = newest
             .tools
             .into_iter()
@@ -63,7 +69,22 @@ impl Deployed for Platform {
             output: newest.model.output,
             tools,
             scripts: newest.agent.scripts,
+            shows,
         }))
+    }
+}
+
+fn component(declared: crate::deploys::Component) -> Component {
+    Component {
+        name: declared.name,
+        description: declared.description,
+        data: declared.data,
+    }
+}
+
+impl Screens for Platform {
+    async fn screen(&self, components: &[Component], input: &Value) -> Result<Screen, Refused> {
+        check_screen(SchemaCheck::default(), components.to_vec(), input.clone()).await
     }
 }
 

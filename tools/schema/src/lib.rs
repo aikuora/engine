@@ -1,7 +1,8 @@
 //! Test support for the contracts of `contracts/`: validates JSON values against their schemas with
 //! jsonschema, as JSON Schema Draft 2020-12, the dialect of `OpenAPI` 3.1, formats included; checks
 //! that a generated document is the committed one and that a unit's answers are declared; and
-//! serves a unit's router for those checks. A document holds every schema it uses, but for the
+//! serves a unit's router for those checks. A2UI's own schemas are beside them, in `a2ui/`, for the
+//! messages the platform API carries. A document holds every schema it uses, but for the
 //! published JSON Schemas it names by a `$ref` to their file, such as
 //! `../external/sealed.schema.json`, which resolve as they do on disk.
 
@@ -51,6 +52,13 @@ pub enum SchemaError {
 #[must_use]
 pub fn contracts() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contracts")
+}
+
+/// The schema A2UI 1.0 publishes for the messages an agent's side sends, as it publishes it, with the
+/// one it refers to beside it.
+#[must_use]
+pub fn a2ui_messages() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("a2ui/agent_to_renderer.json")
 }
 
 /// The contract test of a wire type: `T` reads every example of the schema `name` in the contract

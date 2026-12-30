@@ -6,6 +6,7 @@ mod attempts;
 mod context;
 mod events;
 mod scripts;
+mod show;
 mod steps;
 mod tools;
 
@@ -13,8 +14,9 @@ pub use attempts::{
     Answer, Attempt, INPUT_TOO_LONG, Kept as KeptAttempt, MAX_ATTEMPTS, Next, Seen, next,
 };
 pub use context::{Done, conversation};
-pub use events::{Event, Kept, Stop};
+pub use events::{AnswerTree, Event, Kept, Stop};
 pub use scripts::{run_script, script_of, script_tools};
+pub use show::{Shows, is_show, show};
 pub use steps::{
     ModelStep, ToolStep, answer_origin, end_origin, message_origin, origin, turn_prefix,
 };
@@ -64,8 +66,8 @@ impl SessionState {
 }
 
 /// An agent of the newest version, as a turn asks it: its instructions, the provider and model it
-/// runs on, how much the model reasons and the most it writes per call, the tools it offers, and
-/// whether it writes scripts that call them.
+/// runs on, how much the model reasons and the most it writes per call, the tools it offers,
+/// whether it writes scripts that call them, and what it may show.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AgentSpec {
     pub instructions: String,
@@ -76,6 +78,8 @@ pub struct AgentSpec {
     pub tools: Vec<Tool>,
     /// Whether it offers `run_script` too.
     pub scripts: bool,
+    /// What it shows on a screen, unless a tool of its own has the name of the one that shows it.
+    pub shows: Shows,
 }
 
 /// The most bytes of text one live piece carries, since a `NOTIFY` payload holds at most 8,000.

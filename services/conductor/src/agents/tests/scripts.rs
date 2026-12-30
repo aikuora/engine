@@ -190,7 +190,7 @@ async fn a_script_runs_once_and_only_what_it_returns_reaches_the_model_in_postgr
         .iter()
         .map(|tool| &tool["name"])
         .collect();
-    assert_eq!(names, ["add_note", "list_notes", "run_script"]);
+    assert_eq!(names, ["add_note", "list_notes", "run_script", "show"]);
     let list = (1, "list_notes", r#"{"page": 1}"#);
     assert_eq!(taking.asks(list).await, going());
     assert_eq!(taking.asks(list).await, going());

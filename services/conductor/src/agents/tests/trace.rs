@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use crate::identity::tests::{Answer, Call};
 
-use super::{Agents, agents_platform, chooses, says};
+use super::{Agents, agents_platform, agents_platform_of, chooses, says};
 
 const OPERATION: &str = "external/operation.openapi.json";
 const SESSIONS: &str = "/v1/projects/{project_id}/sessions";
@@ -80,6 +80,42 @@ async fn a_trace_shows_each_step_of_a_turn_without_its_content_in_postgres() {
     assert_eq!(steps[0]["finish"], "tool_calls");
     assert_eq!(steps[1]["tool"], "add_note");
     assert_eq!(steps[1]["run_state"], "succeeded");
+}
+
+/// Interface attack 8, in part: the builder's trace says there was a screen, or that one was
+/// refused, and nothing of either.
+#[tokio::test]
+async fn a_trace_shows_each_screen_and_how_it_went_without_its_content_in_postgres() {
+    let mut manifest = crate::identity::tests::modelled::agents();
+    manifest["agents"][0]["components"] = json!([]);
+    let agents = agents_platform_of(&manifest).await;
+    let session = agents.session().await;
+    agents.say(&session, "Show it.").await;
+    let content = |kind: &str| json!({"content": [{"kind": kind, "text": "hidden text"}]});
+    let screens = [("show", content("text")), ("show", content("media"))];
+    agents.script([chooses(&screens), says("Done.")]);
+    agents.take().await;
+    let project = agents.project().to_owned();
+    let call = Call::new("GET", TRACE, &[&project, &session]);
+    let operator = agents.platformed.operator.clone();
+    let trace = agents.operate(call, Some(&operator)).await.json();
+    let step = |place: usize| {
+        let step = &trace["turns"][0]["steps"][place];
+        (
+            step["tool"].clone(),
+            step["state"].clone(),
+            step["error_code"].clone(),
+        )
+    };
+    assert_eq!(step(1), (json!("show"), json!("succeeded"), Value::Null));
+    assert_eq!(
+        step(2),
+        (json!("show"), json!("failed"), json!("tree_refused"))
+    );
+    let written = trace.to_string();
+    for content in ["hidden text", "media", "createSurface"] {
+        assert!(!written.contains(content), "the trace shows {content}");
+    }
 }
 
 #[tokio::test]

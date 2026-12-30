@@ -1,5 +1,6 @@
 pub mod clock;
 pub mod egress;
+pub mod events;
 pub mod http;
 mod leases;
 mod modules;

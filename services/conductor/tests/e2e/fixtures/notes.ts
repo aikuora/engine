@@ -55,6 +55,19 @@ export const manifest: ProjectManifest = {
       model: "standard",
       tools: ["add_note", "list_notes"],
       scripts: true,
+      components: ["note"],
+    },
+  ],
+  components: [
+    {
+      name: "note",
+      description: "One of the user's notes",
+      data: {
+        type: "object",
+        properties: { text: { type: "string" } },
+        required: ["text"],
+        additionalProperties: false,
+      },
     },
   ],
 };

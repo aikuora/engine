@@ -11,7 +11,8 @@ use crate::runs::{Pending as RunsPending, Sessions};
 use crate::trees::InterfaceTree;
 
 use super::super::domain::{Event, ToolStep, origin};
-use super::postgres::{insert_event, queued};
+use super::events::insert_event;
+use super::postgres::queued;
 
 /// Sessions' turns, written only through the work the record or runs hand over.
 pub struct SessionTurns;

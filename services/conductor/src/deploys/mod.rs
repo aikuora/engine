@@ -20,4 +20,4 @@ pub use application::{
     kept_component, newest_agent, newest_description_in, newest_providers, newest_uses,
     newest_uses_in,
 };
-pub use domain::{Reasoning, is_model_id, is_name};
+pub use domain::{Component, Reasoning, is_model_id, is_name};

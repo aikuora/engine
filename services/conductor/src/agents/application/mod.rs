@@ -20,7 +20,8 @@ use crate::ids::{AgentSessionId, MessageId, ProjectId};
 
 use super::domain::{Kept, is_message};
 use super::ports::{
-    Deployed, Keys, Live, Posted, Refusals, SessionStore, SessionView, Steps, Tools, TurnStore,
+    Deployed, Keys, Live, Posted, Refusals, Screens, SessionStore, SessionView, Steps, Tools,
+    TurnStore,
 };
 
 /// Where a session's own rows are kept and its live text goes.
@@ -29,10 +30,10 @@ pub trait Stores: SessionStore + TurnStore + Live {}
 impl<T: SessionStore + TurnStore + Live> Stores for T {}
 
 /// What a turn asks of the other modules: the newest version's agent, the provider's key, the
-/// record's model steps, and tool calls.
-pub trait Modules: Deployed + Keys + Steps + Tools {}
+/// record's model steps, tool calls, and the check of a screen.
+pub trait Modules: Deployed + Keys + Steps + Tools + Screens {}
 
-impl<T: Deployed + Keys + Steps + Tools> Modules for T {}
+impl<T: Deployed + Keys + Steps + Tools + Screens> Modules for T {}
 
 /// The ports a turn goes through: its stores, the other modules, `egress`'s model calls, and the
 /// clock it waits on before each retry.

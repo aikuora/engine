@@ -7,6 +7,7 @@
 
 mod attacks;
 mod leases;
+mod screens;
 mod scripts;
 mod sessions;
 mod stream;
@@ -381,6 +382,12 @@ impl Agents {
         let token = self.token().await;
         let mut call = Call::new("GET", EVENTS, &[self.project(), session]).with_token(&token);
         call.query = query;
+        self.platformed.send(call).await
+    }
+
+    /// Reads the events of `session` as the end user whose platform token is `token`.
+    pub async fn events_as(&self, token: &str, session: &str) -> Answer {
+        let call = Call::new("GET", EVENTS, &[self.project(), session]).with_token(token);
         self.platformed.send(call).await
     }
 

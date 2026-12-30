@@ -7,12 +7,14 @@ use sqlx::postgres::PgArguments;
 use sqlx::query::Query;
 use sqlx::{PgConnection, Postgres, Row};
 
-use crate::database::{StoreError, in_project, projects_answered, unknown};
+use crate::database::{StoreError, Work, in_project, projects_answered, random, unknown};
 use crate::ids::{AgentSessionId, ProjectId};
+use crate::trees::{KeptScreen, PgTrees, keep_screen};
 
 use super::super::domain::{Event, LEASE_SECONDS, ModelStep, ToolStep};
 use super::super::ports::{Held, TurnError, TurnState, TurnStore};
-use super::postgres::{PgAgents, insert_event, queued};
+use super::events::insert_event;
+use super::postgres::{PgAgents, queued};
 
 /// Whose writes a lease fences: its session's, while it is the lease held.
 macro_rules! fenced {
@@ -147,41 +149,57 @@ impl PgAgents {
         (turn, origin): (u32, &str),
         (event, ends): (&Event, bool),
     ) -> Result<(), TurnError> {
-        let mut transaction = in_project(&self.pool, &held.project).await?;
-        let seq = locked(&mut transaction, held).await? + 1;
+        let mut work = Work::begin(&self.pool, &held.project).await?;
+        let seq = locked(work.connection(), held).await? + 1;
         let turn = turn_number(turn)?;
-        keep_once(&mut transaction, held, (turn, origin), (seq, event)).await?;
+        keep_once(&mut work, held, (turn, origin), (seq, event)).await?;
         if ends {
             sqlx::query(
                 "UPDATE session SET state = 'idle', held = false, model_step = NULL
                  WHERE id = $1::uuid",
             )
             .bind(held.session.as_str())
-            .execute(&mut *transaction)
+            .execute(work.connection())
             .await
             .map_err(StoreError::from)?;
         }
-        transaction.commit().await.map_err(StoreError::from)?;
+        work.commit().await?;
         Ok(())
     }
 }
 
-/// Keeps `event` as the event `seq` of `held`'s session, unless one was kept by `origin`.
+/// Keeps `event` as the event `seq` of `held`'s session, with the tree it names, if it names one,
+/// unless one was kept by `origin`.
 async fn keep_once(
-    connection: &mut PgConnection,
+    work: &mut Work,
     held: &Held,
     (turn, origin): (i32, &str),
     (seq, event): (i64, &Event),
 ) -> Result<(), StoreError> {
-    if kept(connection, held, origin).await? {
+    if kept(work.connection(), held, origin).await? {
         return Ok(());
     }
     let ids = (&held.project, &held.session);
-    insert_event(connection, ids, (turn, origin), (seq, event)).await?;
+    if let Event::Answer {
+        text,
+        tree: Some(tree),
+        ..
+    } = event
+    {
+        let screen = KeptScreen {
+            id: tree.id.clone(),
+            version: tree.version,
+            message: tree.message.clone(),
+            text: text.clone(),
+        };
+        let shown_in = (&held.project, &held.session, tree.tool_call_id.as_str());
+        keep_screen(&PgTrees, work, shown_in, &screen).await?;
+    }
+    insert_event(work.connection(), ids, (turn, origin), (seq, event)).await?;
     sqlx::query("UPDATE session SET last_seq = $2 WHERE id = $1::uuid")
         .bind(held.session.as_str())
         .bind(seq)
-        .execute(connection)
+        .execute(work.connection())
         .await?;
     Ok(())
 }
@@ -239,6 +257,13 @@ impl TurnStore for PgAgents {
         let offered = serde_json::to_string(tools).map_err(|error| unknown(&error.to_string()))?;
         let sql = concat!("UPDATE session SET offered = $4::jsonb WHERE", fenced!());
         self.written(held, fence(sql, held).bind(offered)).await
+    }
+
+    async fn tree_id(&self, held: &Held) -> Result<String, StoreError> {
+        let mut work = Work::begin(&self.pool, &held.project).await?;
+        let id = random(work.connection()).await?;
+        work.commit().await?;
+        Ok(id)
     }
 
     async fn append(

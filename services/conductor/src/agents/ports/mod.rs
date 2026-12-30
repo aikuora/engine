@@ -13,6 +13,8 @@ use crate::database::{StoreError, Work};
 use crate::identity::{ActingError, Caller};
 use crate::ids::{AgentSessionId, PersonId, ProjectId};
 
+use crate::trees::{Component, Refused, Screen};
+
 use super::domain::{AgentSpec, Event, Kept, KeptAttempt, ModelStep, SessionState, ToolStep};
 
 pub use trace::{CallTrace, ModelTrace, RunTrace, ToolTrace, Traces};
@@ -162,7 +164,11 @@ pub trait TurnStore: Sync {
         tools: &[Tool],
     ) -> impl Future<Output = Result<(), TurnError>> + Send;
 
-    /// Keeps `event` of the turn `turn` once by its origin; a second time keeps nothing.
+    /// A new id for a tree.
+    fn tree_id(&self, held: &Held) -> impl Future<Output = Result<String, StoreError>> + Send;
+
+    /// Keeps `event` of the turn `turn` once by its origin, with the tree it names, if it names one;
+    /// a second time keeps nothing.
     fn append(
         &self,
         held: &Held,
@@ -309,6 +315,16 @@ pub trait Tools: Sync {
         script: (&str, &[ScriptTool]),
         step: (&AgentSessionId, &ToolStep),
     ) -> impl Future<Output = Result<Option<ToolRun>, StoreError>> + Send;
+}
+
+/// The check of the screens a model shows, through trees.
+pub trait Screens: Sync {
+    /// The screen `input` says, showing only `components`, or where and why it is refused.
+    fn screen(
+        &self,
+        components: &[Component],
+        input: &Value,
+    ) -> impl Future<Output = Result<Screen, Refused>> + Send;
 }
 
 /// Why `egress` did not send a model call.

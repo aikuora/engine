@@ -11,7 +11,7 @@
 // their person, until both admins approve it. Throughout, the operator follows the feed, its stream
 // cut and resumed (`feed.ts`). An invitation project is then governed through Dex's login form.
 // Then come the walls (`walls.ts`), a client reconnecting, `conductor` and `egress` lost mid-answer
-// (`agents.ts`), a script that waits while `sandbox` starts again (`scripts.ts`), the metering (`usage.ts`), each project's process attacking its walls
+// (`agents.ts`), the screens the agent shows (`screens.ts`), a script that waits while `sandbox` starts again (`scripts.ts`), the metering (`usage.ts`), each project's process attacking its walls
 // (`attacks.ts`) and both keys revoked. Two searches close it: for every
 // secret, governance tokens, codes, verifiers and the engine's client assertions among them, in
 // every log, row, answer, prompt and event (`search.ts`); and for any note text, message, model
@@ -69,6 +69,7 @@ import { arrivals, exchanges, recompiles, writes } from "./measure.ts";
 import { TestModel } from "./model.ts";
 import { waitsWithItsTree } from "./notes.ts";
 import { dex, teamIssuer } from "./providers.ts";
+import { SHOWN, aScreenIsShown } from "./screens.ts";
 import { MARK, aScriptWaitsAndGoesOn } from "./scripts.ts";
 import { sealed } from "./seal.ts";
 import {
@@ -474,6 +475,7 @@ async function personalOf(run: Run): Promise<Sought[]> {
     ...each("model answer", answered),
     ...each("prompt", prompts),
     ...each("script", [MARK]),
+    ...each("screen", [SHOWN]),
     ...each("issuer", [run.dex.issuer, run.team.issuer]),
     ...each("subject", [...people.split("\n"), ...run.subjects]),
     ...each("email", [run.admin.email, run.visitor.email]),
@@ -960,6 +962,13 @@ describe("flows", () => {
   step("the end user's model still makes a write a note told it to make wait", async (on) => {
     await agents.aWriteStillWaits(talking(on).agents);
   });
+
+  step(
+    "the end user's agent shows a table and a component, and a refused screen reaches only the model",
+    async (on) => {
+      await aScreenIsShown(talking(on).agents, on.operator);
+    },
+  );
 
   step(
     "the end user's script waits for its write while sandbox starts again, goes on once approved, and only they read its text",

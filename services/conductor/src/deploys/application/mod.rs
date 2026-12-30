@@ -8,10 +8,11 @@ mod reading;
 use crate::database::{StoreError, Work};
 use crate::governance::Newest;
 use crate::ids::{ProjectId, VersionId};
+use crate::trees::check_schema;
 
 use super::domain::{
-    Agent, BUNDLE_MAX_BYTES, BuildRefusal, Change, Manifest, Model, Provider, Tool, parse, running,
-    uses, waiting,
+    Agent, BUNDLE_MAX_BYTES, BuildRefusal, Change, Component, Manifest, Model, Provider, Tool,
+    parse, running, uses, waiting,
 };
 pub use super::ports::Listed;
 use super::ports::{
@@ -137,6 +138,13 @@ async fn finished(
             Ok(manifest) => Ok((built, manifest)),
             Err(reason) => Err((BuildRefusal::Manifest, reason)),
         });
+    let read = match read {
+        Ok((built, manifest)) => usable(manifest)
+            .await
+            .map(|manifest| (built, manifest))
+            .map_err(|reason| (BuildRefusal::Manifest, reason)),
+        refused => refused,
+    };
     Ok(match read {
         Err((code, reason)) => (Finished::Refused(reason), Happened::Refused(code)),
         Ok((built, manifest)) => (
@@ -148,6 +156,21 @@ async fn finished(
             Happened::Built,
         ),
     })
+}
+
+/// `manifest`, unless the schema of a component's data cannot check it. Preparing them takes a
+/// while when a builder wants it to, so it is done apart from what serves everyone else.
+async fn usable(manifest: Manifest) -> Result<Manifest, String> {
+    let checked = tokio::task::spawn_blocking(move || {
+        for component in &manifest.components {
+            check_schema(&component.data)
+                .map_err(|why| format!("the component `{}`: {why}", component.name))?;
+        }
+        Ok(manifest)
+    });
+    checked
+        .await
+        .unwrap_or_else(|_| Err("its components could not be read".to_owned()))
 }
 
 /// Stores `component`, the one `version`'s build compiled, replacing any it sent before, only
@@ -253,6 +276,7 @@ pub struct NewestAgent {
     pub model: Model,
     pub provider: Provider,
     pub tools: Vec<Tool>,
+    pub components: Vec<Component>,
 }
 
 /// The agent `name` of the project's newest active version; `None` when no active version declares
@@ -269,6 +293,7 @@ pub async fn newest_agent(
         running(&manifest, name).map(|(agent, model, provider)| NewestAgent {
             version: kept.version,
             tools: offered(&manifest, agent),
+            components: shown(&manifest, agent),
             agent: agent.clone(),
             model: model.clone(),
             provider: provider.clone(),
@@ -282,6 +307,16 @@ fn offered(manifest: &Manifest, agent: &Agent) -> Vec<Tool> {
         .tools
         .iter()
         .filter_map(|name| manifest.tools.iter().find(|tool| tool.name == *name))
+        .cloned()
+        .collect()
+}
+
+/// The components `agent` may show, as `manifest` declares them, in the order the agent lists them.
+fn shown(manifest: &Manifest, agent: &Agent) -> Vec<Component> {
+    let declared = &manifest.components;
+    let named = agent.components.iter();
+    named
+        .filter_map(|name| declared.iter().find(|component| component.name == *name))
         .cloned()
         .collect()
 }

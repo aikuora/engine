@@ -4,11 +4,14 @@
 
 use protocol::{ToolError, one_of};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use utoipa::ToSchema;
 use utoipa::openapi::schema::Object;
 
-use crate::trees::InterfaceTree;
+use crate::trees::{InterfaceTree, Refused};
+
+/// The code of a screen that was refused.
+const TREE_REFUSED: &str = "tree_refused";
 
 /// Why a turn ended, each named so the app can show it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -109,6 +112,37 @@ impl From<&Failure> for ToolError {
     }
 }
 
+fn tree_example() -> Value {
+    json!({
+        "id": "5f0c7a3e-2b1d-4e8f-9a6c-3d2e1f0a9b8c",
+        "version": 1,
+        "message": {"version": "1.0", "createSurface": {
+            "surfaceId": "5f0c7a3e-2b1d-4e8f-9a6c-3d2e1f0a9b8c",
+            "catalogId": "urn:aikuora:catalog:9e8d7c6b-5a49-4382-a716-f5e4d3c2b1a0:assistant",
+            "components": [
+                {"id": "root", "component": "group", "children": ["n1"]},
+                {"id": "n1", "component": "text", "text": "Three notes."}
+            ]
+        }},
+        "tool_call_id": "t1/a1/c1"
+    })
+}
+
+/// The screen an answer is: its tree and that tree's version, and the A2UI 1.0 message that draws it,
+/// one `createSurface`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[schema(examples(json!(tree_example())))]
+pub struct AnswerTree {
+    #[schema(format = "uuid")]
+    pub id: String,
+    #[schema(minimum = 1)]
+    pub version: u32,
+    #[schema(value_type = Object)]
+    pub message: Value,
+    /// The step of the model's that showed it.
+    pub tool_call_id: String,
+}
+
 /// One durable event of a session, by its `type`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -119,6 +153,10 @@ impl From<&Failure> for ToolError {
     json!({"type": "script", "tool_call_id": "t1/a1/c1", "text": "len(list_notes())"}),
     json!({"type": "script_ended", "tool_call_id": "t1/a1/c1", "state": "succeeded",
            "output": {"value": 3, "printed": ""}}),
+    json!({"type": "answer", "text": "Three notes.", "finish": "tool_calls", "tree": tree_example()}),
+    json!({"type": "tree_refused", "tool_call_id": "t1/a1/c1",
+           "error": {"code": "tree_refused",
+                     "parameters": {"at": "content[0].data", "why": "`days` is not declared"}}}),
     json!({"type": "turn_ended", "reason": "provider_failed", "code": "rate_limited"})
 ))]
 pub enum Event {
@@ -128,8 +166,16 @@ pub enum Event {
         id: String,
         text: String,
     },
-    /// A whole answer of the model, once it is recorded, and why it ended.
-    Answer { text: String, finish: String },
+    /// A whole answer of the model, once it is recorded, and why it ended. An answer may be a screen
+    /// the model showed with `show`, in place of a tool call and its result: `text` is then the whole
+    /// screen as text, as every app shows it, and `tree` the same screen for an app that draws it in
+    /// place of that text.
+    Answer {
+        text: String,
+        finish: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tree: Option<AnswerTree>,
+    },
     /// The live text pieces of this session step belong to an attempt that was lost: drop them.
     AttemptDropped { session_step: String },
     /// A tool the model chose, with its whole input, once its answer is recorded.
@@ -172,6 +218,11 @@ pub enum Event {
         #[schema(schema_with = results)]
         state: String,
     },
+    /// A screen of the model's that was refused, which its app never gets: where it is wrong and why.
+    TreeRefused {
+        tool_call_id: String,
+        error: Failure,
+    },
     /// The turn ended, for this reason; `provider_failed` names the provider's code.
     TurnEnded {
         #[schema(schema_with = reasons)]
@@ -182,18 +233,37 @@ pub enum Event {
 }
 
 impl Event {
+    /// The event that keeps why the screen of `tool_call_id` was refused.
+    pub fn tree_refused(tool_call_id: String, refused: &Refused) -> Self {
+        Self::TreeRefused {
+            tool_call_id,
+            error: Failure {
+                code: TREE_REFUSED.to_owned(),
+                parameters: json!({"at": refused.at, "why": refused.why}),
+            },
+        }
+    }
+
     /// The kind it is kept as.
     pub fn kind(&self) -> &'static str {
         match self {
             Self::Message { .. } => "message",
             Self::Answer { .. } => "answer",
             Self::AttemptDropped { .. } => "attempt_dropped",
+            Self::TurnEnded { .. } => "turn_ended",
+            _ => self.chosen_kind(),
+        }
+    }
+
+    /// The kind of what became of a choice of the model.
+    fn chosen_kind(&self) -> &'static str {
+        match self {
             Self::ToolCall { .. } => "tool_call",
             Self::ToolWaiting { .. } => "tool_waiting",
-            Self::ToolResult { .. } => "tool_result",
             Self::Script { .. } => "script",
             Self::ScriptEnded { .. } => "script_ended",
-            Self::TurnEnded { .. } => "turn_ended",
+            Self::TreeRefused { .. } => "tree_refused",
+            _ => "tool_result",
         }
     }
 }
@@ -209,8 +279,6 @@ pub struct Kept {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     use super::*;
 
     #[test]
