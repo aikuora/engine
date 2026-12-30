@@ -49,7 +49,7 @@ applies decides:
 | A tool's result | That result's text. |
 | `add a note <text>`, or exactly `list my notes` | Chooses `add_note` with `{"text": "<text>"}`, or `list_notes` with `{}`; only when the request lists that tool, or no tool at all. |
 | `/<tool> {json}` | Chooses that tool with that input as given, even one its schema refuses, so the platform's own refusal can be seen. With no JSON, `{}`. |
-| A message that names a tool, by its name or its name's words in a row, in any case | Chooses that tool. When it takes a single text (its only field, or the only one it requires, with no `enum`, `const`, `format` or `pattern`), the rest of the message is that text, less a `:` after the name; otherwise its input is `{}`. |
+| A message that names a tool, by its name or its name's words in a row, in any case | Chooses that tool. When it takes a single text (its only field, or the only one it requires, with no `enum`, `const`, `format` or `pattern`), the rest of the message is that text, less a `:` after the name; otherwise its input is `{}`. `show`, with which an agent shows a screen, is chosen only by `/show {json}`. |
 | Anything else | That it is a test model, each tool with a line that calls it when typed, and that a real key is set with `aikuora keys set <kind>`, the kind of the request's dialect. |
 
 For example, a tool `water_fern` that takes `{"place": <text>}` is chosen with `{"place": "in the hall"}`
