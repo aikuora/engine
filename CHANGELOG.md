@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.3.0](https://github.com/aikuora/engine/compare/engine-v0.2.1...engine-v0.3.0) (2026-12-30)
+
+
+### Features
+
+* let an agent write scripts that call its tools ([#23](https://github.com/aikuora/engine/issues/23)) ([cac5c52](https://github.com/aikuora/engine/commit/cac5c527f33a2b5e6223540764d86de15397c69b))
+* run an agent's script in the sandbox ([#21](https://github.com/aikuora/engine/issues/21)) ([39e707d](https://github.com/aikuora/engine/commit/39e707db9444e98b60f61bd681e29260d58e4f6f))
+
+
+### Bug Fixes
+
+* raise the packages with new advisories ([#24](https://github.com/aikuora/engine/issues/24)) ([14d68ab](https://github.com/aikuora/engine/commit/14d68ab321bea72413a776c0de89e4291e9364f0))
+
 ## [0.2.1](https://github.com/aikuora/engine/compare/engine-v0.2.0...engine-v0.2.1) (2026-12-29)
 
 
