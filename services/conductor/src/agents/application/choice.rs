@@ -1,16 +1,20 @@
 //! One tool the model chose: kept as a durable call once its answer is recorded, then run as any
 //! tool call is, through governance's Grant and, for a write, its approval, which only a person
-//! gives through the platform API: the loop has no way to one. A script the model wrote is kept and
+//! gives through the platform API: the loop has no way to one. A screen the model shows runs nothing:
+//! it is checked, and kept for the person or refused. A script the model wrote is kept and
 //! run the same way, each tool it calls decided as such a call. A turn whose tool call waits for its
 //! run lets go of it and holds no process; the run's end queues it again.
 
-use protocol::Choice;
+use protocol::{Choice, Finish};
 
-use super::super::domain::{Event, Ran, ToolStep, origin, runnable, script_of, script_tools};
+use super::super::domain::{
+    AnswerTree, Event, Ran, Shows, ToolStep, origin, runnable, script_of, script_tools,
+};
 use super::super::ports::{Clock, Models, ToolRun, TurnError};
 use super::turn::Turn;
 use super::{Loop, Modules, Stores};
 use crate::runs::RUN_SCRIPT;
+use crate::trees::{FIRST_VERSION, SHOW, message, text};
 
 /// What the model chose as a step: a tool, or a script of its own.
 #[derive(Clone, Copy)]
@@ -100,11 +104,18 @@ impl<S: Stores, P: Modules, M: Models, C: Clock> Loop<'_, S, P, M, C> {
         choice: &Choice,
     ) -> Result<Option<Ran>, TurnError> {
         let id = step.to_string();
-        let chosen = Chosen::of(turn, &id, choice);
-        self.keep(turn, &step, &chosen.event(&id)).await?;
         if let Some(ran) = turn.kept_result(&id) {
             return Ok(Some(ran));
         }
+        if let Some(shows) = turn
+            .shows
+            .as_ref()
+            .filter(|_| choice.tool == SHOW && turn.offers(SHOW))
+        {
+            return self.show(turn, step, (shows, choice)).await.map(Some);
+        }
+        let chosen = Chosen::of(turn, &id, choice);
+        self.keep(turn, &step, &chosen.event(&id)).await?;
         let ran = match chosen.refused(turn) {
             Some(refused) => refused,
             None => match self.run(turn, step, chosen).await? {
@@ -114,6 +125,38 @@ impl<S: Stores, P: Modules, M: Models, C: Clock> Loop<'_, S, P, M, C> {
         };
         self.keep(turn, &step, &chosen.ended(&id, &ran)).await?;
         Ok(Some(ran))
+    }
+
+    /// Answers the person with the screen `choice` says, whole and at once, as text and as its tree in
+    /// one event, or refuses it, which only the model is told why: what it gives the model.
+    async fn show(
+        &self,
+        turn: &Turn<'_>,
+        step: ToolStep,
+        (shows, choice): (&Shows, &Choice),
+    ) -> Result<Ran, TurnError> {
+        let tool_call_id = step.to_string();
+        let tree_id = self.store.tree_id(turn.held).await?;
+        let drawn = self
+            .platform
+            .screen(&shows.components, &choice.input)
+            .await
+            .and_then(|screen| Ok((message(&screen, &tree_id, &shows.catalog)?, text(&screen))));
+        let event = match drawn {
+            Ok((message, text)) => Event::Answer {
+                text,
+                finish: Finish::ToolCalls.as_str().to_owned(),
+                tree: Some(AnswerTree {
+                    id: tree_id,
+                    version: FIRST_VERSION,
+                    message,
+                    tool_call_id,
+                }),
+            },
+            Err(refused) => Event::tree_refused(tool_call_id, &refused),
+        };
+        self.keep(turn, &step, &event).await?;
+        Ok(Ran::of_event(&event).map_or_else(Ran::shown, |(_, ran)| ran))
     }
 
     /// The run of what was chosen, asked for once: what it gave once it ended, or `None` once the
@@ -146,7 +189,8 @@ impl<S: Stores, P: Modules, M: Models, C: Clock> Loop<'_, S, P, M, C> {
                 self.platform.request(project, call, asked).await?
             }
             Chosen::Script(text) => {
-                let tools = script_tools(&turn.offered);
+                let mut tools = script_tools(&turn.offered);
+                tools.retain(|tool| turn.shows.is_none() || tool.name != SHOW);
                 let script = (text, tools.as_slice());
                 self.platform.request_script(project, script, asked).await?
             }

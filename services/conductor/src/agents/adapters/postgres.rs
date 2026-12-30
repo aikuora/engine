@@ -8,15 +8,15 @@ use sqlx::{PgConnection, PgPool, Row};
 use crate::database::{StoreError, Work, in_project, unknown};
 use crate::ids::{AgentSessionId, PersonId, ProjectId};
 use crate::runs::RUN_SCRIPT;
+use crate::trees::SHOW;
 
 use super::super::domain::{Event, Kept, ModelStep, SessionState, message_origin};
 use super::super::ports::{Held, Live, Posted, SessionStore, SessionView, ToolTrace};
 
+use super::events::{events_in, insert_event};
+
 /// The channel that tells every replica a turn was queued.
 pub const TURNS_CHANNEL: &str = "aikuora_turns";
-/// The channel that tells every replica a session kept an event, naming its project, session and
-/// sequence.
-pub const EVENTS_CHANNEL: &str = "aikuora_session_events";
 /// The channel live text pieces travel on, each naming its project, session and session step.
 pub const PIECES_CHANNEL: &str = "aikuora_session_pieces";
 
@@ -25,14 +25,6 @@ macro_rules! session_columns {
     () => {
         "id::text AS id, person_id::text AS person_id, agent, state, last_seq,
          to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS created_at"
-    };
-}
-
-/// An event's columns.
-macro_rules! event_columns {
-    () => {
-        "seq, turn, body::text AS body,
-         to_char(at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS at"
     };
 }
 
@@ -63,65 +55,6 @@ fn session(row: &PgRow) -> Result<SessionView, StoreError> {
     })
 }
 
-pub(super) fn kept(row: &PgRow) -> Result<Kept, StoreError> {
-    let body: String = row.try_get("body")?;
-    let turn: i32 = row.try_get("turn")?;
-    Ok(Kept {
-        seq: row.try_get("seq")?,
-        turn: u32::try_from(turn).map_err(|_| unknown(&turn.to_string()))?,
-        at: row.try_get("at")?,
-        event: serde_json::from_str(&body).map_err(|error| unknown(&error.to_string()))?,
-    })
-}
-
-/// The session's events after `after`, at most `limit`, in order, as part of `work`.
-pub(super) async fn events_in(
-    work: &mut Work,
-    id: &AgentSessionId,
-    (after, limit): (i64, u32),
-) -> Result<Vec<Kept>, StoreError> {
-    let rows = sqlx::query(concat!(
-        "SELECT ",
-        event_columns!(),
-        " FROM session_event WHERE session_id = $1::uuid AND seq > $2 ORDER BY seq LIMIT $3"
-    ))
-    .bind(id.as_str())
-    .bind(after)
-    .bind(i64::from(limit))
-    .fetch_all(work.connection())
-    .await?;
-    rows.iter().map(kept).collect()
-}
-
-/// Keeps `event` as the session's next event, on `connection`, whose transaction holds the
-/// session's row, and tells every replica's streams of the session, once it commits.
-pub(super) async fn insert_event(
-    connection: &mut PgConnection,
-    (project, session): (&ProjectId, &AgentSessionId),
-    (turn, origin): (i32, &str),
-    (seq, event): (i64, &Event),
-) -> Result<(), StoreError> {
-    let body = serde_json::to_string(event).map_err(|error| unknown(&error.to_string()))?;
-    sqlx::query(
-        "WITH kept AS (
-             INSERT INTO session_event (project_id, session_id, seq, turn, kind, body, origin)
-             VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6::jsonb, $7) RETURNING seq)
-         SELECT pg_notify($8, json_build_object('project_id', $1, 'session_id', $2, 'seq', $3)::text)
-         FROM kept",
-    )
-    .bind(project.as_str())
-    .bind(session.as_str())
-    .bind(seq)
-    .bind(turn)
-    .bind(event.kind())
-    .bind(body)
-    .bind(origin)
-    .bind(EVENTS_CHANNEL)
-    .execute(connection)
-    .await?;
-    Ok(())
-}
-
 /// Tells every replica, once the transaction on `connection` commits, that a turn was queued.
 pub(super) async fn queued(connection: &mut PgConnection) -> Result<(), StoreError> {
     sqlx::query("SELECT pg_notify($1, '')")
@@ -146,23 +79,28 @@ async fn message_seq(
     .await?)
 }
 
-/// Each tool call or script of a session with whether a call of its run waited and its result, if any, by
-/// its tool call id; only the tool's name, the result's state and the error's code are read, never
-/// a script, an input or an output.
+/// Each tool call, script or screen of a session with whether a call of its run waited and its
+/// result, if any, by its tool call id; only the tool's name, the result's state and the error's
+/// code are read, never a script, an input, an output or what a screen says.
 const TOOL_STEPS: &str = "
-    SELECT c.body->>'tool_call_id' AS step, COALESCE(c.body->>'tool', $2) AS tool,
-           CASE WHEN r.seq IS NOT NULL THEN r.body->>'state'
-                WHEN EXISTS (SELECT 1 FROM session_event AS w
-                             WHERE w.session_id = c.session_id AND w.kind = 'tool_waiting'
-                               AND w.body->>'tool_call_id' = c.body->>'tool_call_id')
+    WITH chosen AS (
+        SELECT *, body->'tree' IS NOT NULL AS shown,
+               COALESCE(body->>'tool_call_id', body->'tree'->>'tool_call_id') AS step
+        FROM session_event WHERE session_id = $1::uuid)
+    SELECT c.step, CASE WHEN c.kind = 'script' THEN $2 WHEN c.shown OR c.kind = 'tree_refused' THEN $3
+                ELSE c.body->>'tool' END AS tool,
+           CASE WHEN c.shown THEN 'succeeded'
+                WHEN c.kind = 'tree_refused' THEN 'failed'
+                WHEN r.seq IS NOT NULL THEN r.body->>'state'
+                WHEN EXISTS (SELECT 1 FROM chosen AS w WHERE w.kind = 'tool_waiting' AND w.step = c.step)
                 THEN 'waiting' ELSE 'called' END AS state,
            to_char(c.at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS start,
-           (extract(epoch FROM r.at - c.at) * 1000)::bigint AS took,
-           r.body->'error'->>'code' AS code
-    FROM session_event AS c
-    LEFT JOIN session_event AS r ON r.session_id = c.session_id AND r.kind IN ('tool_result', 'script_ended')
-         AND r.body->>'tool_call_id' = c.body->>'tool_call_id'
-    WHERE c.session_id = $1::uuid AND c.kind IN ('tool_call', 'script')
+           CASE WHEN c.shown OR c.kind = 'tree_refused' THEN 0
+                ELSE (extract(epoch FROM r.at - c.at) * 1000)::bigint END AS took,
+           COALESCE(r.body, c.body)->'error'->>'code' AS code
+    FROM chosen AS c
+    LEFT JOIN chosen AS r ON r.kind IN ('tool_result', 'script_ended') AND r.step = c.step
+    WHERE (c.kind = 'answer' AND c.shown) OR c.kind IN ('tool_call', 'script', 'tree_refused')
     ORDER BY c.seq";
 
 fn tool_step(row: &PgRow) -> Result<ToolTrace, StoreError> {
@@ -329,6 +267,7 @@ impl SessionStore for PgAgents {
         let rows = sqlx::query(TOOL_STEPS)
             .bind(id.as_str())
             .bind(RUN_SCRIPT)
+            .bind(SHOW)
             .fetch_all(&mut *transaction)
             .await?;
         transaction.commit().await?;

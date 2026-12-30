@@ -35,8 +35,9 @@ use crate::streams::{
 };
 
 use super::super::domain::Kept;
+use super::events::{EVENTS_CHANNEL, events_in};
 use super::http::{INVALID, event_body, found, not_theirs, refused};
-use super::postgres::{EVENTS_CHANNEL, PIECES_CHANNEL, events_in};
+use super::postgres::PIECES_CHANNEL;
 
 /// Why a stream was refused when the session has as many streams open as it may, as the record
 /// keeps it.

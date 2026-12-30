@@ -1,4 +1,4 @@
-//! The trees shown for approvals in conductor's PostgreSQL, each confined to its project. A tree's
+//! The trees shown for approvals and in sessions in conductor's PostgreSQL, each confined to its project. A tree's
 //! nodes are kept as the JSON text that was shown, never as `jsonb`, which would write a fact's
 //! number in another form than the one that leaves.
 
@@ -6,9 +6,9 @@ use crate::database::{StoreError, Work, unknown};
 use crate::ids::{AgentSessionId, ApprovalId, ProjectId};
 
 use super::super::domain::{InterfaceTree, Node};
-use super::super::ports::TreeStore;
+use super::super::ports::{KeptScreen, TreeStore};
 
-/// Trees are kept and read only as part of the work of the approval they show, so the store holds
+/// Trees are kept and read only as part of the work of the approval or the session they show, so the store holds
 /// no pool of its own.
 #[derive(Clone, Default)]
 pub struct PgTrees;
@@ -59,5 +59,53 @@ impl TreeStore for PgTrees {
             version: u32::try_from(version).map_err(|_| unknown(&version.to_string()))?,
             root: serde_json::from_str(&root).map_err(|error| unknown(&error.to_string()))?,
         }))
+    }
+
+    async fn keep_screen(
+        &self,
+        work: &mut Work,
+        (project, session, step): (&ProjectId, &AgentSessionId, &str),
+        screen: &KeptScreen,
+    ) -> Result<(), StoreError> {
+        sqlx::query(
+            "INSERT INTO interface_tree
+                 (project_id, id, session_id, step, version, message, text_form)
+             VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7)",
+        )
+        .bind(project.as_str())
+        .bind(&screen.id)
+        .bind(session.as_str())
+        .bind(step)
+        .bind(i32::try_from(screen.version).unwrap_or(i32::MAX))
+        .bind(screen.message.to_string())
+        .bind(&screen.text)
+        .execute(work.connection())
+        .await?;
+        Ok(())
+    }
+
+    async fn screens(
+        &self,
+        work: &mut Work,
+        ids: &[String],
+    ) -> Result<Vec<KeptScreen>, StoreError> {
+        let rows: Vec<(String, i32, String, String)> = sqlx::query_as(
+            "SELECT id::text, version, message, text_form FROM interface_tree
+             WHERE id = ANY($1::uuid[]) AND message IS NOT NULL",
+        )
+        .bind(ids)
+        .fetch_all(work.connection())
+        .await?;
+        rows.into_iter()
+            .map(|(id, version, message, text)| {
+                Ok(KeptScreen {
+                    id,
+                    version: u32::try_from(version).map_err(|_| unknown(&version.to_string()))?,
+                    message: serde_json::from_str(&message)
+                        .map_err(|error| unknown(&error.to_string()))?,
+                    text,
+                })
+            })
+            .collect()
     }
 }

@@ -621,6 +621,7 @@ dependencies = [
  "futures-util",
  "garde",
  "hmac 0.13.0",
+ "jsonschema",
  "jsonwebtoken",
  "link",
  "openidconnect",

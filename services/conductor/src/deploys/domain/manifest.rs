@@ -20,19 +20,26 @@ pub const MODEL_ID_PATTERN: &str = "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$";
 /// The most model providers and the most agents a project declares.
 pub const PROVIDERS_MAX: usize = 16;
 pub const AGENTS_MAX: usize = 16;
-/// The most tools an agent offers: a model call has room for them and the one that runs a script.
-pub const AGENT_TOOLS_MAX: usize = protocol::MODEL_CALL_TOOLS_MAX - 1;
+/// The most tools an agent offers: a model call has room for them, the one that runs a script and
+/// the one that shows a screen.
+pub const AGENT_TOOLS_MAX: usize = protocol::MODEL_CALL_TOOLS_MAX - 2;
 /// The most output tokens a model may be given per call, and what it is given when it names none.
 pub const OUTPUT_MAX: u32 = 65_536;
 pub const OUTPUT_DEFAULT: u32 = 8_192;
 /// The longest agent's description, in characters, and its longest instructions, in bytes.
 pub const DESCRIPTION_MAX_CHARS: usize = 1024;
 pub const INSTRUCTIONS_MAX_BYTES: usize = 32 * 1024;
-/// The largest tool input schema, in bytes of compact JSON.
+/// The largest schema of a tool's input or a component's data, in bytes of compact JSON.
 pub const INPUT_MAX_BYTES: usize = 16 * 1024;
+/// The most components an agent shows.
+pub const AGENT_COMPONENTS_MAX: usize = 32;
+/// The most patterns, formats and levels of the schema of a component's data.
+pub const DATA_PATTERNS_MAX: usize = 16;
+pub const DATA_FORMATS_MAX: usize = 64;
+pub const DATA_LEVELS_MAX: usize = 16;
 
 /// What a project declares: every connector its tools call, every tool, and its agents with the
-/// models and model providers they run on.
+/// models and model providers they run on and the components they show.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(
@@ -54,6 +61,9 @@ pub struct Manifest {
     #[serde(default)]
     #[schemars(length(max = AGENTS_MAX))]
     pub agents: Vec<Agent>,
+    /// The builder's own parts of a screen, which the app draws.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub components: Vec<Component>,
 }
 
 /// A manifest with one connector of one endpoint, the tool that uses it, and an agent that offers
@@ -90,7 +100,19 @@ fn example() -> Value {
             "description": "Keeps the user's notes.",
             "instructions": "Add a note when asked to.",
             "model": "standard",
-            "tools": ["add_note"]
+            "tools": ["add_note"],
+            "components": ["note"]
+        }],
+        "components": [{
+            "name": "note",
+            "description": "One of the user's notes.",
+            "data": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {"text": {"type": "string"}},
+                "required": ["text"],
+                "additionalProperties": false
+            }
         }]
     })
 }
@@ -187,6 +209,25 @@ pub struct Tool {
     pub input: Option<Map<String, Value>>,
 }
 
+/// A part of a screen of the builder's own: an agent shows it with data of its schema, and the app
+/// draws it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Component {
+    /// Its name, which is none of the kinds of part every agent shows: `text`, `value`, `group`,
+    /// `record`, `collection`, `field`, `action`, `media` and `component`.
+    #[schemars(regex(pattern = NAME_PATTERN))]
+    pub name: String,
+    /// What it is for, by which a model chooses it.
+    #[schemars(length(min = 1, max = DESCRIPTION_MAX_CHARS))]
+    pub description: String,
+    /// Its data as a JSON Schema object (Draft 2020-12), at most 16 KiB: an object that takes no
+    /// field it does not name, and neither does any object within it, with no `$ref`, at most 16
+    /// levels, at most 64 formats and at most 16 patterns, each one a linear match can check: no lookaround and no
+    /// backreference.
+    pub data: Map<String, Value>,
+}
+
 /// Where models run: a name the project chooses and the API it speaks, at the kind's own address
 /// or the one the operator sets, never one the project names.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -250,4 +291,8 @@ pub struct Agent {
     /// Whether its model may write Python scripts that call those tools; false when absent.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub scripts: bool,
+    /// The names of the components it may show, beside the tables and records every agent shows.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(length(max = AGENT_COMPONENTS_MAX))]
+    pub components: Vec<String>,
 }

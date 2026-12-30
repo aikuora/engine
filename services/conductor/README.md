@@ -228,11 +228,13 @@ no I/O to port and only `domain` and `adapters`, and its `mod.rs` is its public 
   route checks and `egress` sends), and the `approve` and `reject` `action` nodes. Every node has an
   id and one of those four kinds, and no field another kind has, so nothing in a tree is markup.
   A tree is kept as the JSON text it was shown as, never as `jsonb`, so a fact's number comes back
-  as it leaves, with the session that showed it, if one did. The types are the tree's schema: the
+  as it leaves, with the session that showed it, if one did. A [screen](#screens) is another kind of row, with its
+  session, its step, its A2UI message and its text form, and no approval. An approval's types are its tree's schema: the
   platform API's tree schemas come from them through schemars, converted for utoipa with no
-  keyword lost, which a test checks. Neither the model nor a tool writes a tree; only governance
+  keyword lost, which a test checks. Neither the model nor a tool writes an approval's tree; only governance
   shows one, as it opens an approval. Interface: `InterfaceTree`, `PgTrees`, `show_tree`,
-  `newest_tree`, `Shown`, `shown_facts`, `Travel` and `Action`.
+  `newest_tree`, `Shown`, `shown_facts`, `Travel` and `Action`; and, for screens, `check_screen`,
+  `message`, `text`, `cut`, `keep_screen` and `screens`.
 - **runs** owns `run` and `step`. A run keeps its tool and input, no longer an endpoint, its version, the
   project's newest active version when its tool call was asked for, the one governance decided it
   by, the person it acts for, the end user whose platform token asked for it or the person of the
@@ -478,27 +480,30 @@ no I/O to port and only `domain` and `adapters`, and its `mod.rs` is its public 
   its output 1 to 65,536 tokens, 8,192 by default) and agents (at most 16, each with a description of
   1 to 1,024 characters, instructions of 1 byte to 32 KiB, a declared model and at most 64 declared
   tools, each with an input schema of at most 16 KiB) are checked so too, each name unique among its
-  kind. An agent with `scripts` offers no tool named `run_script` or as a word Python reserves, since
-  its scripts call each tool as a function; the refusal names the tool. A kept manifest, with its text's hash, is measured against what the project's admins
-  approved, the values of every Grant not revoked, for the changes that wait for a project admin: a
-  connector that is new or whose host or credential kind changed, an endpoint that is new or whose
-  method, path, effect or facts changed, and a tool that is new or uses an endpoint it did not use
-  before, counting only the connectors and endpoints some tool uses, since nothing else can be
-  called. What an earlier approval covers carries over, so a deploy that changes nothing approvable
-  waits for no one, and what is removed waits for no one either. A version is `active` once kept;
-  the newest active one is the project's, and its changes are what the governance API answers waiting, with
-  every text the builder deployed, such as a tool's description, as plain JSON data. A model
-  provider waits for no approval, since entering its key is the project admin's consent: the deploy
-  API's answer names each one the version declares with its kind and whether a key is entered for
-  that name and kind, as credentials answers it, who deployed it, and its review as governance
-  answers it: whether the setting requires one, the approvals its changes hold that did not pass
-  them, and how many more they need, none unless it is the newest active version and its changes
-  wait. Interface: the deploy routes, the governance route of
-  the waiting version, `newest_uses` and `newest_uses_in`, its read in another module's
-  transaction, `newest_agent`, an agent of the newest version with its model, provider and the
-  tools it offers, in its order, `kept_component`, the SHA-256 of a version's component, read in
-  another module's transaction, and the
-  work routes for builds, their components and the projects with work.
+  kind. An agent with `scripts` offers no tool named `run_script` or as a word Python reserves,
+  since its scripts call each tool as a function; the refusal names the tool. A component has a name
+  of its own that is no kind of part the engine draws, a description and its data's JSON Schema: at
+  most 16 KiB, 16 levels, 16 patterns and 64 formats, only keywords of a closed list, `$ref` not
+  among them, and no object that takes a field it does not name. An agent with components, at most
+  32 of those declared, offers no tool named `show`. A kept manifest, with its text's hash, is
+  measured against what the project's admins approved, the values of every Grant not revoked, for
+  the changes that wait for a project admin: a connector that is new or whose host or credential
+  kind changed, an endpoint that is new or whose method, path, effect or facts changed, and a tool
+  that is new or uses an endpoint it did not use before, counting only the connectors and endpoints
+  some tool uses, since nothing else can be called. What an earlier approval covers carries over, so
+  a deploy that changes nothing approvable waits for no one, and what is removed waits for no one
+  either. A version is `active` once kept; the newest active one is the project's, and its changes
+  are what the governance API answers waiting, with every text the builder deployed, such as a
+  tool's description, as plain JSON data. A model provider waits for no approval, since entering its
+  key is the project admin's consent: the deploy API's answer names each one the version declares
+  with its kind and whether a key is entered for that name and kind, as credentials answers it, who
+  deployed it, and its review as governance answers it: whether the setting requires one, the
+  approvals its changes hold that did not pass them, and how many more they need, none unless it is
+  the newest active version and its changes wait. Interface: the deploy routes, the governance route
+  of the waiting version, `newest_uses` and `newest_uses_in`, its read in another module's
+  transaction, `newest_agent`, an agent of the newest version with its model, provider and the tools
+  it offers, in its order, `kept_component`, the SHA-256 of a version's component, read in another
+  module's transaction, and the work routes for builds, their components and the projects with work.
 - **identity** owns `person`, `sign_in`, `governance_token` and `act`. A sign-in starts at one of
   the project's providers whose client secret is stored: `egress` answers the provider's
   authorization endpoint and key set, and a provider it answers without an authorization endpoint,
@@ -754,6 +759,32 @@ stateDiagram-v2
   sent --> answered: egress reports its answer
   sent --> uncertain: egress reports it reached no answer
 ```
+
+### Screens
+
+Every agent offers its model `show`, with nothing declared, whose input is the kinds of part the engine
+knows (text, value, group, record and collection) and each component the agent names in `components`,
+with its description and the schema of its data. Nothing runs and nothing leaves, so a screen has no
+run, Grant or approval. An agent with a tool of its own named `show` keeps that tool and shows no
+screen.
+
+- **What the model wrote is read into the engine's own types,** which have no place for code, an
+  address or an action, apart from the threads that serve everyone else. An input over 128 KiB, over
+  2,000 parts, a text or value over 10,000 characters, a title or label over 200, over 64 columns, a
+  component's data over 8 levels or not of its schema (checked with `jsonschema`, each pattern in
+  linear time and at most 64 KiB once prepared), or a message over 512 KiB is refused. Values
+  written outside a record are gathered into one.
+- **A screen that is read** is told as an `answer`, the event every app shows: its `text` is the whole
+  screen as text, never empty, and its `tree` the same screen as one A2UI 1.0 `createSurface`, which an
+  app that draws it puts in place of the text. It comes whole, in one event and in no live piece. The
+  tree is kept as version 1 of a tree of the session, with its message and its text form, and the
+  event's own row only names it. The model gets `{"shown": true}`, and in a later turn reads the text
+  form, up to 4 KiB of each screen and 32 KiB of all, the newest first.
+- **One that is refused** is told as `tree_refused` with where it is wrong and why, never with a value,
+  which is also what the model gets.
+
+The trace shows each as a step of the tool `show`, `succeeded` or `failed`, and nothing of what it
+said.
 
 ### Scripts
 

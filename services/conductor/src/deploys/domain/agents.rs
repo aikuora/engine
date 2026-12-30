@@ -5,6 +5,7 @@
 use crate::runs::RUN_SCRIPT;
 
 use super::check::{at_most, name, shown, twice, unique};
+use super::components::check_shown;
 use super::manifest::{
     AGENT_TOOLS_MAX, AGENTS_MAX, Agent, DESCRIPTION_MAX_CHARS, INSTRUCTIONS_MAX_BYTES, Manifest,
     Model, OUTPUT_MAX, PROVIDERS_MAX, Provider,
@@ -115,6 +116,7 @@ fn check_agent(manifest: &Manifest, agent: &Agent) -> Result<(), String> {
             shown(&agent.model)
         ));
     }
+    check_shown(manifest, agent)?;
     check_tools(manifest, agent)
 }
 

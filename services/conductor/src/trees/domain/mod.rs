@@ -1,7 +1,9 @@
 //! The rules of interface trees, without I/O: a tree's nodes, each of one kind, the tree an
 //! approval shows, built from the step's declaration, its facts and the texts the builder wrote,
 //! and the action an answer names. Every value in a tree is data: a text is never markup, and a
-//! fact's value is the JSON that leaves.
+//! fact's value is the JSON that leaves. What a model shows is another tree, in `screen`.
+
+pub mod screen;
 
 use std::collections::BTreeMap;
 

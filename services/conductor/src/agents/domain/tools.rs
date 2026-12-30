@@ -62,6 +62,11 @@ impl Ran {
         failed("invalid_input", json!({}))
     }
 
+    /// A screen the person was shown.
+    pub fn shown() -> Self {
+        Self::Returned(json!({"shown": true}))
+    }
+
     /// What a run that ended gives: its output, read as JSON when it is one, or, when it failed,
     /// the tool's error with that output; an output over 64 KiB, or one `sandbox` already found
     /// too large to report, reaches the model only as `output_too_large` and the limit.
@@ -128,8 +133,18 @@ impl Ran {
         }
     }
 
-    /// What a kept tool result or a script's end says, if `event` is one.
+    /// What a kept tool result, a script's end or a screen says, if `event` is one.
     pub fn of_event(event: &Event) -> Option<(&str, Self)> {
+        match event {
+            Event::Answer {
+                tree: Some(tree), ..
+            } => return Some((&tree.tool_call_id, Self::shown())),
+            Event::TreeRefused {
+                tool_call_id,
+                error,
+            } => return Some((tool_call_id, Self::Failed(error.into()))),
+            _ => {}
+        }
         let (Event::ToolResult {
             tool_call_id,
             output,
@@ -174,6 +189,8 @@ pub fn runnable(input: &Value) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use crate::trees::Refused;
+
     use super::*;
 
     #[test]
@@ -253,6 +270,17 @@ mod tests {
         assert_eq!(
             serde_json::to_value(ran.result("toolu_01")).unwrap(),
             json!({"choice": "toolu_01", "error": {"code": "not_offered", "parameters": {"tool": "approve"}}})
+        );
+    }
+
+    #[test]
+    fn a_screen_refused_tells_the_model_where_and_why() {
+        let refused = Refused::new("content[0]", "it lacks `label`");
+        let event = Event::tree_refused("t1/a1/c1".to_owned(), &refused);
+        let told = json!({"at": "content[0]", "why": "it lacks `label`"});
+        assert_eq!(
+            Ran::of_event(&event),
+            Some(("t1/a1/c1", failed("tree_refused", told)))
         );
     }
 

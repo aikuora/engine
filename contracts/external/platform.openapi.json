@@ -904,6 +904,62 @@
           }
         ]
       },
+      "AnswerTree": {
+        "type": "object",
+        "description": "The screen an answer is: its tree and that tree's version, and the A2UI 1.0 message that draws it,\none `createSurface`.",
+        "required": [
+          "id",
+          "version",
+          "message",
+          "tool_call_id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "message": {
+            "type": "object"
+          },
+          "tool_call_id": {
+            "type": "string",
+            "description": "The step of the model's that showed it."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          }
+        },
+        "examples": [
+          {
+            "id": "5f0c7a3e-2b1d-4e8f-9a6c-3d2e1f0a9b8c",
+            "message": {
+              "createSurface": {
+                "catalogId": "urn:aikuora:catalog:9e8d7c6b-5a49-4382-a716-f5e4d3c2b1a0:assistant",
+                "components": [
+                  {
+                    "children": [
+                      "n1"
+                    ],
+                    "component": "group",
+                    "id": "root"
+                  },
+                  {
+                    "component": "text",
+                    "id": "n1",
+                    "text": "Three notes."
+                  }
+                ],
+                "surfaceId": "5f0c7a3e-2b1d-4e8f-9a6c-3d2e1f0a9b8c"
+              },
+              "version": "1.0"
+            },
+            "tool_call_id": "t1/a1/c1",
+            "version": 1
+          }
+        ]
+      },
       "Approval": {
         "type": "object",
         "description": "An approval as the person who answers it reads it: where it stands, and the tree it is shown\nin, whose version and one of whose action nodes answer it.",
@@ -1364,7 +1420,7 @@
           },
           {
             "type": "object",
-            "description": "A whole answer of the model, once it is recorded, and why it ended.",
+            "description": "A whole answer of the model, once it is recorded, and why it ended. An answer may be a screen\nthe model showed with `show`, in place of a tool call and its result: `text` is then the whole\nscreen as text, as every app shows it, and `tree` the same screen for an app that draws it in\nplace of that text.",
             "required": [
               "text",
               "finish",
@@ -1376,6 +1432,16 @@
               },
               "text": {
                 "type": "string"
+              },
+              "tree": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/AnswerTree"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "type": {
                 "type": "string",
@@ -1558,6 +1624,29 @@
           },
           {
             "type": "object",
+            "description": "A screen of the model's that was refused, which its app never gets: where it is wrong and why.",
+            "required": [
+              "tool_call_id",
+              "error",
+              "type"
+            ],
+            "properties": {
+              "error": {
+                "$ref": "#/components/schemas/ToolFailure"
+              },
+              "tool_call_id": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "tree_refused"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "The turn ended, for this reason; `provider_failed` names the provider's code.",
             "required": [
               "reason",
@@ -1624,6 +1713,48 @@
             "state": "succeeded",
             "tool_call_id": "t1/a1/c1",
             "type": "script_ended"
+          },
+          {
+            "finish": "tool_calls",
+            "text": "Three notes.",
+            "tree": {
+              "id": "5f0c7a3e-2b1d-4e8f-9a6c-3d2e1f0a9b8c",
+              "message": {
+                "createSurface": {
+                  "catalogId": "urn:aikuora:catalog:9e8d7c6b-5a49-4382-a716-f5e4d3c2b1a0:assistant",
+                  "components": [
+                    {
+                      "children": [
+                        "n1"
+                      ],
+                      "component": "group",
+                      "id": "root"
+                    },
+                    {
+                      "component": "text",
+                      "id": "n1",
+                      "text": "Three notes."
+                    }
+                  ],
+                  "surfaceId": "5f0c7a3e-2b1d-4e8f-9a6c-3d2e1f0a9b8c"
+                },
+                "version": "1.0"
+              },
+              "tool_call_id": "t1/a1/c1",
+              "version": 1
+            },
+            "type": "answer"
+          },
+          {
+            "error": {
+              "code": "tree_refused",
+              "parameters": {
+                "at": "content[0].data",
+                "why": "`days` is not declared"
+              }
+            },
+            "tool_call_id": "t1/a1/c1",
+            "type": "tree_refused"
           },
           {
             "code": "rate_limited",

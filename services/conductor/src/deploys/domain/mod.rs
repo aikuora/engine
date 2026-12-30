@@ -7,6 +7,7 @@ mod agents;
 mod approvals;
 mod changes;
 mod check;
+mod components;
 mod manifest;
 
 pub use agents::{is_model_id, running};
@@ -18,7 +19,7 @@ pub use check::{is_name, parse};
 #[cfg(test)]
 pub use manifest::FORMAT;
 pub use manifest::Manifest;
-pub use manifest::{Agent, Model, Provider, ProviderKind, Reasoning, Tool};
+pub use manifest::{Agent, Component, Model, Provider, ProviderKind, Reasoning, Tool};
 
 /// The largest bundle a version may upload, in bytes.
 pub use protocol::BUNDLE_MAX_BYTES;

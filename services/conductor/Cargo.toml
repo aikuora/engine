@@ -18,6 +18,8 @@ garde.workspace = true
 # Each project's own key at the work API, the HMAC-SHA256 of its id under sandbox's key, and the
 # SHA-256 the other callers' keys are known by.
 hmac.workspace = true
+# Checks a component's data against its builder's schema, in one adapter of trees.
+jsonschema.workspace = true
 jsonwebtoken.workspace = true
 # The named adapters of `vault` and `egress`, each reached only at the base URL the operator
 # configures over TLS 1.3, trusting only the installation's authority; and the internal

@@ -10,8 +10,8 @@ use protocol::{Finish, Tool, ToolResult};
 use tokio::time::Instant;
 
 use super::super::domain::{
-    Answer, Done, Event, Kept, MAX_ANSWERS, MAX_CHOICES, Ran, Stop, TAKEN_AT_MOST, TURN_SECONDS,
-    ToolStep, answer_origin, run_script,
+    Answer, Done, Event, Kept, MAX_ANSWERS, MAX_CHOICES, Ran, Shows, Stop, TAKEN_AT_MOST,
+    TURN_SECONDS, ToolStep, answer_origin, run_script, show,
 };
 use super::super::ports::{Clock, Held, Models, TurnError, TurnState};
 use super::answer::Answered;
@@ -25,8 +25,8 @@ pub enum Taken {
     Waits,
 }
 
-/// A turn as one take-up of it goes: what it holds, its number, its agent, the tools it offers, whether it writes scripts,
-/// the session's events, its answers so far, the model step it asks and whether its text was
+/// A turn as one take-up of it goes: what it holds, its number, its agent, the tools it offers,
+/// whether it writes scripts, what it may show, the session's events, its answers so far, the model step it asks and whether its text was
 /// shown, and when its time runs out.
 pub(super) struct Turn<'h> {
     pub held: &'h Held,
@@ -34,6 +34,7 @@ pub(super) struct Turn<'h> {
     pub agent: String,
     pub offered: Vec<Tool>,
     pub scripts: bool,
+    pub shows: Option<Shows>,
     pub past: Vec<Kept>,
     pub done: Vec<Done>,
     pub asking: Option<String>,
@@ -115,6 +116,9 @@ impl<S: Stores, P: Modules, M: Models, C: Clock> Loop<'_, S, P, M, C> {
             if agent.scripts {
                 offered.push(run_script(&offered));
             }
+            if let Some(shows) = &agent.shows {
+                offered.push(show(&shows.components));
+            }
             self.store.offer(held, &offered).await?;
             offered
         };
@@ -126,6 +130,7 @@ impl<S: Stores, P: Modules, M: Models, C: Clock> Loop<'_, S, P, M, C> {
             agent: state.agent,
             offered,
             scripts: agent.scripts,
+            shows: agent.shows,
             past,
             done: Vec::new(),
             asking: state.model_step,
@@ -212,6 +217,7 @@ impl<S: Stores, P: Modules, M: Models, C: Clock> Loop<'_, S, P, M, C> {
         let event = Event::Answer {
             text: answer.text.clone(),
             finish: answer.finish.as_str().to_owned(),
+            tree: None,
         };
         let origin = answer_origin(turn.number, number);
         self.store
