@@ -9,7 +9,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::de::DeserializeOwned;
 
-use crate::callers::{Caller, Refusal};
+use crate::callers::{Caller, Refusal, admit_caller};
 use crate::vault::Vault;
 
 /// An error of the credential contract.
@@ -54,7 +54,7 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
 /// Lets a request through only from `expected`: anyone without a known key gets 401, another
 /// caller 403.
 pub async fn admit(vault: &Vault, headers: &HeaderMap, expected: Caller) -> Result<(), Response> {
-    crate::callers::admit(&vault.hasher, &vault.callers, bearer(headers), expected)
+    admit_caller(&vault.hasher, &vault.callers, bearer(headers), expected)
         .await
         .map_err(|refusal| match refusal {
             Refusal::Anonymous => error(StatusCode::UNAUTHORIZED, "no known service key"),

@@ -1,7 +1,7 @@
 //! The port of credentials to the keys module, through its public interface.
 
 use crate::ids::ProjectId;
-use crate::keys::{Keys, KeysError, Sealing};
+use crate::keys::{Keys, OpenSealedError, Sealing};
 
 use super::super::domain::Envelope;
 use super::super::ports::{OpenError, Opener};
@@ -22,7 +22,7 @@ impl Opener for Keys {
         Keys::open(self, project, &sealing)
             .await
             .map_err(|error| match error {
-                KeysError::OtherKey | KeysError::NotOpened => OpenError::NotOpened,
+                OpenSealedError::OtherKey | OpenSealedError::NotOpened => OpenError::NotOpened,
                 other => OpenError::Failed(other.to_string()),
             })
     }

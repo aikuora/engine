@@ -6,14 +6,13 @@ mod adapters;
 mod application;
 mod domain;
 mod ports;
+mod service;
 #[cfg(test)]
 mod tests;
 
-pub use adapters::Keys;
 #[cfg(test)]
-pub use adapters::hpke::seal;
-pub use adapters::http::router;
-pub use adapters::openbao::OpenBaoTransit;
-pub use adapters::postgres::PgKeys;
-pub use application::KeysError;
+pub use adapters::seal;
+pub use adapters::{OpenBaoMasterKey, PostgresKeyStore, router};
+pub use application::OpenSealedError;
 pub use domain::Sealing;
+pub use service::Keys;

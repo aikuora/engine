@@ -7,6 +7,6 @@ mod application;
 mod domain;
 mod ports;
 
-pub use adapters::postgres::PgHasher;
-pub use application::{KnownError, Refusal, admit, known};
+pub use adapters::PostgresHasher;
+pub use application::{KnowCallersError, Refusal, admit_caller, know_callers};
 pub use domain::{Caller, Callers};

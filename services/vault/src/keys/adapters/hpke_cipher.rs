@@ -14,9 +14,9 @@ type Suite = X25519HkdfSha256;
 /// The suite has no additional data: the `info` binds what a credential is sealed for.
 const AAD: &[u8] = &[];
 
-pub struct Hpke;
+pub struct HpkeCipher;
 
-impl Cipher for Hpke {
+impl Cipher for HpkeCipher {
     fn generate(&self) -> (PrivateKey, PublicKey) {
         let (private, public) = Suite::gen_keypair();
         (
@@ -70,25 +70,35 @@ mod tests {
 
     #[test]
     fn sealed_bytes_open_with_their_key_and_info() {
-        let (private, public) = Hpke.generate();
+        let (private, public) = HpkeCipher.generate();
         let (enc, ciphertext) = seal(public.as_bytes(), INFO, b"a-key");
         assert_eq!(enc.len(), 32);
         assert_eq!(
-            Hpke.open(&private, &enc, &ciphertext, INFO).as_deref(),
+            HpkeCipher
+                .open(&private, &enc, &ciphertext, INFO)
+                .as_deref(),
             Some(&b"a-key"[..])
         );
     }
 
     #[test]
     fn sealed_bytes_do_not_open_with_another_info_key_or_enc() {
-        let (private, public) = Hpke.generate();
-        let (other, _) = Hpke.generate();
+        let (private, public) = HpkeCipher.generate();
+        let (other, _) = HpkeCipher.generate();
         let (enc, ciphertext) = seal(public.as_bytes(), INFO, b"a-key");
-        assert!(Hpke.open(&private, &enc, &ciphertext, b"{}").is_none());
-        assert!(Hpke.open(&other, &enc, &ciphertext, INFO).is_none());
-        assert!(Hpke.open(&private, &enc[1..], &ciphertext, INFO).is_none());
+        assert!(
+            HpkeCipher
+                .open(&private, &enc, &ciphertext, b"{}")
+                .is_none()
+        );
+        assert!(HpkeCipher.open(&other, &enc, &ciphertext, INFO).is_none());
+        assert!(
+            HpkeCipher
+                .open(&private, &enc[1..], &ciphertext, INFO)
+                .is_none()
+        );
         let mut altered = ciphertext;
         altered[0] ^= 1;
-        assert!(Hpke.open(&private, &enc, &altered, INFO).is_none());
+        assert!(HpkeCipher.open(&private, &enc, &altered, INFO).is_none());
     }
 }

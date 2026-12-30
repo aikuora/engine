@@ -22,7 +22,7 @@ const OLD: [(&str, &[&str]); 4] = [
     ),
     ("egress", &["calls", "models", "oidc"]),
     ("sandbox", &["builds", "runs", "supervisor", "walls"]),
-    ("vault", &["callers", "credentials", "keys"]),
+    ("vault", &["credentials"]),
 ];
 
 pub fn is_old(unit: &str, module: &str) -> bool {

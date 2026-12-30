@@ -12,11 +12,11 @@ use super::super::ports::KeyStore;
 const KEY: &str = "SELECT key_id::text, public_key, wrapped_private_key FROM project_key";
 
 #[derive(Clone)]
-pub struct PgKeys {
+pub struct PostgresKeyStore {
     pool: PgPool,
 }
 
-impl PgKeys {
+impl PostgresKeyStore {
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
     }
@@ -31,7 +31,7 @@ fn project_key((id, public, wrapped): (String, Vec<u8>, String)) -> Result<Proje
     })
 }
 
-impl KeyStore for PgKeys {
+impl KeyStore for PostgresKeyStore {
     async fn key(&self, project: &ProjectId) -> Result<Option<ProjectKey>, StoreError> {
         let mut transaction = in_project(&self.pool, project).await?;
         sqlx::query_as::<_, (String, Vec<u8>, String)>(KEY)

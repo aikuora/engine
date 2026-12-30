@@ -9,17 +9,17 @@ use super::super::domain::KeyHash;
 use super::super::ports::Hasher;
 
 #[derive(Clone)]
-pub struct PgHasher {
+pub struct PostgresHasher {
     pool: PgPool,
 }
 
-impl PgHasher {
+impl PostgresHasher {
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
     }
 }
 
-impl Hasher for PgHasher {
+impl Hasher for PostgresHasher {
     async fn hash(&self, key: &str) -> Result<KeyHash, StoreError> {
         let hash: Vec<u8> = sqlx::query_scalar("SELECT sha256(convert_to($1, 'UTF8'))")
             .bind(key)
