@@ -333,10 +333,14 @@ async fn what_a_script_asked_the_system_for_is_recorded_by_name_in_postgres() {
 async fn the_trace_shows_each_call_of_a_script_and_none_of_its_content_in_postgres() {
     let taking = Taking::begun().await;
     let agents = &taking.agents;
-    taking.asks((1, "list_notes", r#"{"page": 77}"#)).await;
+    taking
+        .asks((1, "list_notes", r#"{"page": 770077077}"#))
+        .await;
     let read = agents.next("list_notes").await;
     agents.read_ends(&read, r#"["seen by none"]"#).await;
-    taking.asks((1, "list_notes", r#"{"page": 77}"#)).await;
+    taking
+        .asks((1, "list_notes", r#"{"page": 770077077}"#))
+        .await;
     taking.asks((2, "secret_tool", "{}")).await;
     taking.asks((3, "list_notes", "[]")).await;
     taking.ends(("succeeded", r#"{"value":"hidden"}"#)).await;
@@ -352,7 +356,13 @@ async fn the_trace_shows_each_call_of_a_script_and_none_of_its_content_in_postgr
         )
         .await;
     let body = String::from_utf8(trace.body.clone()).unwrap();
-    for content in ["hello", "77", "seen by none", "hidden", "secret_tool"] {
+    for content in [
+        "hello",
+        "770077077",
+        "seen by none",
+        "hidden",
+        "secret_tool",
+    ] {
         assert!(!body.contains(content), "the trace shows {content}");
     }
     let step = trace.json()["turns"][0]["steps"][1].clone();
