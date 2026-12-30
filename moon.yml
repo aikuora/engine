@@ -140,6 +140,12 @@ tasks:
     deps: ['~:build-checks']
     inputs: ['services/**/*.rs', '@group(checks)']
 
+  # What the files of every unit's modules are called, and that a `mod.rs` is only an index.
+  names:
+    command: 'target/tools/bin/checks names .'
+    deps: ['~:build-checks']
+    inputs: ['services/**/*.rs', '@group(checks)']
+
   # The component agents' scripts run on, in target/script, which `sandbox`'s tests run; the image
   # builds its own with the same script.
   build-script:
@@ -286,6 +292,7 @@ tasks:
       - '~:complexity'
       - '~:duplication'
       - '~:layers'
+      - '~:names'
       - '~:osv'
       - '~:secrets'
       - '~:links'

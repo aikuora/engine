@@ -79,6 +79,19 @@ pub fn code_without_tests(root: &Path) -> Result<Vec<RepoFile>, CheckError> {
         .collect())
 }
 
+/// The Rust files of the units' services that are not tests.
+pub fn rust_of_services(root: &Path) -> Result<Vec<RepoFile>, CheckError> {
+    Ok(code_without_tests(root)?
+        .into_iter()
+        .filter(|file| {
+            file.relative.starts_with("services/")
+                && Path::new(&file.relative)
+                    .extension()
+                    .is_some_and(|extension| extension == "rs")
+        })
+        .collect())
+}
+
 /// The lines of a file that are not tests.
 pub fn lines_without_tests(text: &str) -> usize {
     test_lines(text).iter().filter(|is_test| !**is_test).count()

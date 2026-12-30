@@ -20,8 +20,8 @@ pre-commit:
     - name: checks
       run: >-
         moon run repo:clippy repo:deny repo:filesize repo:reasons repo:lint-config
-        repo:complexity repo:duplication repo:layers repo:links repo:diagrams repo:workflows
-        repo:ts-lint repo:typecheck
+        repo:complexity repo:duplication repo:layers repo:names repo:links repo:diagrams
+        repo:workflows repo:ts-lint repo:typecheck
         --affected --status staged
 
     # Only the staged changes, with the secret redacted from the output.
