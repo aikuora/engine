@@ -5,7 +5,7 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
-  tar: 8.1.7
+  tar: 8.1.12
   minimatch: 11.0.12
   '@bytecodealliance/componentize-js>es-module-lexer': '-'
   '@bytecodealliance/jco>@bytecodealliance/componentize-js': '-'
@@ -597,8 +597,8 @@ packages:
     resolution: {integrity: sha512-Gr/6fkjZwi937c4Tsz8y0iO4U0FLPkZI6JSVucLAIvQyqh379px7RS8ORIc0HOORbFjXZ6zyqWLl53qxhSeofw==}
     engines: {node: ^20.19.0 || >=22.12.0}
 
-  tar@8.1.7:
-    resolution: {integrity: sha512-3UV/00hTZUoslA2syKZQlFlQwxNwy40Qcy3YCKBV3dOCkhbseSsF3GtTRXoFAoJXFtfm7QrBM0nkfj0CQED+AQ==}
+  tar@8.1.12:
+    resolution: {integrity: sha512-4XjYPYgLAbjmPxcXv/3CNUO3aNJ17yVhYGbGLlI7ZUnT9BU8Jy24Vs1+6IhLzx3DGPdTom1SNkuvvXblX4CH2w==}
     engines: {node: '>=22'}
 
   tslib@2.9.1:
@@ -706,7 +706,7 @@ snapshots:
     dependencies:
       '@napi-rs/lzma': 1.5.3
       fflate: 0.8.4
-      tar: 8.1.7
+      tar: 8.1.12
 
   '@bytecodealliance/wizer-darwin-arm64@10.0.0':
     optional: true
@@ -1002,7 +1002,7 @@ snapshots:
       '@oxc-parser/binding-win32-ia32-msvc': 0.154.0
       '@oxc-parser/binding-win32-x64-msvc': 0.154.0
 
-  tar@8.1.7: {}
+  tar@8.1.12: {}
 
   tslib@2.9.1:
     optional: true
