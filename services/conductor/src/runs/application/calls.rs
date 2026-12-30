@@ -135,10 +135,21 @@ async fn read_call(
 /// Records that `run`'s call was refused for being over its limits, before it was read, with the
 /// person the run acts for, within the record's cap.
 pub async fn refuse_over_limits(
-    checks: &impl CallChecks,
+    (store, checks): (&impl RunGroups, &impl CallChecks),
     ids: (&ProjectId, &RunId),
 ) -> Result<(), StoreError> {
+    store.note_refused(ids.0, ids.1).await?;
     checks.refused_call(ids, "over_limits").await
+}
+
+/// Notes that the record refused a call of the running `run`, so a script that started it among many is
+/// told so.
+pub async fn note_refused(
+    store: &impl RunGroups,
+    project: &ProjectId,
+    run: &RunId,
+) -> Result<(), StoreError> {
+    store.note_refused(project, run).await
 }
 
 /// `refusal`, of a call refused before its facts were read, once it is recorded.

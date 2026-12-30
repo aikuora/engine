@@ -140,6 +140,9 @@ async fn forty_writes_are_one_list_and_all_but_the_one_taken_out_leave_in_order_
         taking.answers(list, "approve", Some(&["write-7"])).await,
         200
     );
+    let mut states = ["approved"; 40];
+    states[6] = "rejected";
+    assert_eq!(taking.approval_states().await, states);
     for (at, write) in writes.iter().enumerate() {
         if at == 6 {
             continue;

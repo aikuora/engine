@@ -861,7 +861,7 @@ are a group, and this happens with it:
 |---|---|
 | `done` | The tool returned |
 | `taken_out` | The person took its write out of the list, so it was not sent |
-| `refused` | The engine refused it, or a call of it, so that call was not sent |
+| `refused` | The engine refused it, or a call of it, so that call was not sent; an earlier one may have been |
 | `failed` | The tool failed |
 | `uncertain` | Its call was sent, and no answer is known |
 | `diverged` | Run again, it asked for something else than the first time |

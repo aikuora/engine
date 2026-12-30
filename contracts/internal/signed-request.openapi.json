@@ -66,7 +66,17 @@
             }
           },
           "502": {
-            "description": "The run gets no answer. Nothing was sent, as conductor did not record the call, since its run, its tool's uses, its Grant, its credential or its step refused it, or could not be asked, or its connector has no credential; or whether it was sent is uncertain, as the external system could not be reached or did not answer in time, and the call is recorded as uncertain, so it is never sent again; or it was sent and answered, and conductor did not take the answer as its outcome.",
+            "description": "The run gets no answer. Nothing was sent, as conductor did not record the call, since its run, its tool's uses, its Grant, its credential or its step refused it, or its connector has no credential; or whether it was sent is uncertain, as the external system could not be reached or did not answer in time, and the call is recorded as uncertain, so it is never sent again; or it was sent and answered, and conductor did not take the answer as its outcome.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Nothing was sent, as conductor could not be asked to record the call: it may be asked for again.",
             "content": {
               "application/json": {
                 "schema": {

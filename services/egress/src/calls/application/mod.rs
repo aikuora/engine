@@ -17,9 +17,12 @@ pub enum SendError {
     /// is not exactly the facts `conductor` recorded, and nothing was sent.
     #[error(transparent)]
     NotItsFacts(NotItsFacts),
-    /// `conductor` refused the call or could not be asked; nothing left.
+    /// `conductor` refused the call; nothing left.
     #[error("not recorded")]
     NotRecorded,
+    /// `conductor` could not be asked; nothing left, and the call may be asked for again.
+    #[error("the record could not be asked")]
+    RecordAway,
     /// `vault` gave no credential; the call was recorded but nothing left.
     #[error("no credential for the connector")]
     NoCredential,
@@ -61,7 +64,10 @@ pub async fn send_call<R: Recorder, C: CredentialStore, E: ExternalSystem>(
         .recorder
         .record(&call)
         .await
-        .map_err(|_: PortError| SendError::NotRecorded)?;
+        .map_err(|error| match error {
+            PortError::Refused(_) => SendError::NotRecorded,
+            PortError::Unavailable(_) => SendError::RecordAway,
+        })?;
     let entry = (&call.request, recorded.entry);
     // Refused here, it leaves the call sent with no answer, which its run never sends again.
     let leaving = &call

@@ -39,7 +39,8 @@ pub fn router() -> OpenApiRouter<Arc<EgressPorts>> {
         (status = 403, description = "Nothing was recorded or sent: the request is not one conductor signed for a connector call, with a key egress knows, within its time.", body = protocol::Error),
         (status = 409, description = "Nothing was sent. The body is not facts each written one way, and nothing was recorded: not a JSON object, a key given twice, a number not in its shortest form or an integer beyond 2^53 - 1 in magnitude. Or the body is not exactly the facts conductor recorded for the call, read in canonical form: another fact or value, or a field beside them, a header's name among them.", body = protocol::Error),
         (status = 413, description = "Over 146 KiB; nothing was recorded or sent.", body = protocol::Error),
-        (status = 502, description = "The run gets no answer. Nothing was sent, as conductor did not record the call, since its run, its tool's uses, its Grant, its credential or its step refused it, or could not be asked, or its connector has no credential; or whether it was sent is uncertain, as the external system could not be reached or did not answer in time, and the call is recorded as uncertain, so it is never sent again; or it was sent and answered, and conductor did not take the answer as its outcome.", body = protocol::Error),
+        (status = 502, description = "The run gets no answer. Nothing was sent, as conductor did not record the call, since its run, its tool's uses, its Grant, its credential or its step refused it, or its connector has no credential; or whether it was sent is uncertain, as the external system could not be reached or did not answer in time, and the call is recorded as uncertain, so it is never sent again; or it was sent and answered, and conductor did not take the answer as its outcome.", body = protocol::Error),
+        (status = 503, description = "Nothing was sent, as conductor could not be asked to record the call: it may be asked for again.", body = protocol::Error),
     ),
 )]
 async fn send_handler(
@@ -61,6 +62,7 @@ async fn send_handler(
             let status = match error {
                 SendError::NotSigned => StatusCode::FORBIDDEN,
                 SendError::NotItsFacts(_) => StatusCode::CONFLICT,
+                SendError::RecordAway => StatusCode::SERVICE_UNAVAILABLE,
                 _ => StatusCode::BAD_GATEWAY,
             };
             refused(status, error.to_string())

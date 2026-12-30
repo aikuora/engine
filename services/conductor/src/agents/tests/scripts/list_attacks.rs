@@ -64,6 +64,19 @@ async fn an_answer_that_does_not_say_what_it_saw_approves_nothing_in_postgres() 
     taking.hands_out_nothing().await;
 }
 
+/// A write approved in a list leaves only as it was shown there.
+#[tokio::test]
+async fn an_approved_write_of_a_list_never_leaves_with_another_value_in_postgres() {
+    let (taking, writes, list) = Taking::listed().await;
+    let approved = taking.answers(&list, "approve", Some(&[])).await;
+    assert_eq!(approved, 200);
+    assert_eq!(taking.agents.next("add_note").await, writes[0]);
+    let changed = taking.decided(&writes[0], (1, &facts(2))).await;
+    assert_eq!(changed["reason"], "diverged");
+    let sent = "SELECT count(*)::text FROM step WHERE state = 'sent'";
+    assert_eq!(taking.agents.texts(sent).await, ["0"]);
+}
+
 #[tokio::test]
 async fn a_list_is_read_and_answered_only_by_who_asked_and_only_whole_in_postgres() {
     let (taking, writes, list) = Taking::listed().await;

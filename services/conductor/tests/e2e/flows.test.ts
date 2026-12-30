@@ -6,7 +6,7 @@
 // read and never followed (`governance.ts`, `providers.ts`); the review setting holds a deploy
 // naming its person and one naming no one; the first admin enters both keys sealed in the test and
 // adds the test app; its end user asks the agent for a write, which waits with its tree and leaves
-// once approved, recorded first, and nothing leaves when the record store refuses or the end user
+// once approved, recorded first, and nothing leaves while the record store refuses or once the end user
 // rejects. The end user's call to a tool a later deploy adds is refused with 404, recorded with
 // their person, until both admins approve it. Throughout, the operator follows the feed, its stream
 // cut and resumed (`feed.ts`). An invitation project is then governed through Dex's login form.
@@ -280,7 +280,7 @@ async function revokedBy(governor: Governor, request: ActRequest): Promise<strin
 }
 
 /** Quality attribute 4: while the record store refuses every external call's entry, an approved
- * write fails and reaches nothing. */
+ * write reaches nothing; its run is taken back, and it leaves once when the store keeps entries again. */
 async function refusedRecordSendsNothing(on: Agents): Promise<void> {
   const refuse = "flows_refuse_external_call";
   await on.stack.sql(
@@ -291,16 +291,21 @@ async function refusedRecordSendsNothing(on: Agents): Promise<void> {
        EXECUTE FUNCTION ${refuse}();`,
   );
   const note = `refused by the record store ${process.pid}`;
-  const done = await on.api
-    .called(note)
-    .finally(() =>
-      on.stack.sql(
-        "postgres",
-        `DROP TRIGGER ${refuse} ON record_entry; DROP FUNCTION ${refuse}();`,
-      ),
+  const id = text((await on.api.addNote(note)).body, "id");
+  try {
+    const approval = await on.api.waiting(id);
+    expect((await on.api.approve(approval ?? "")).status).toBe(200);
+    const lost = `SELECT lost > 0 FROM run WHERE id = '${id}'`;
+    await expect.poll(() => on.stack.sql("postgres", lost), { timeout: 90_000 }).toBe("t");
+    expect(await notesWith(on.notes, on.notesKey, note)).toEqual([]);
+  } finally {
+    await on.stack.sql(
+      "postgres",
+      `DROP TRIGGER ${refuse} ON record_entry; DROP FUNCTION ${refuse}();`,
     );
-  expect(done.state).toBe("failed");
-  expect(await notesWith(on.notes, on.notesKey, note)).toEqual([]);
+  }
+  expect((await on.api.finished(id)).state).toBe("succeeded");
+  expect(await notesWith(on.notes, on.notesKey, note)).toHaveLength(1);
 }
 
 /** Each event's envelope, as CloudEvents 1.0 with the feed's own `seq` and `position`. */
@@ -828,7 +833,7 @@ describe("flows", () => {
   );
 
   step(
-    "the end user's write leaves nothing while the record store refuses it, nor once they reject it",
+    "the end user's write leaves nothing while the record store refuses it, once when it keeps it, and never once they reject it",
     async (on) => {
       const { agents: run, talk } = talking(on);
       await refusedRecordSendsNothing(run);

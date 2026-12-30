@@ -242,6 +242,13 @@ pub trait RunCheck: Sync {
         of: (&RunId, &StepId),
     ) -> impl Future<Output = Result<Option<Step>, StoreError>> + Send;
 
+    /// Notes that a call of the running `run` was refused.
+    fn note_refused(
+        &self,
+        project: &ProjectId,
+        run: &RunId,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send;
+
     /// Moves `step` from one state to another, as part of `work`; false when it was not in the
     /// first.
     fn mark(

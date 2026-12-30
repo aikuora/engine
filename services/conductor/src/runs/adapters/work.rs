@@ -162,7 +162,7 @@ async fn call_handler(
 /// The call route's answer to a call over its limits, once its refusal is recorded with the person
 /// its run acts for.
 async fn over_limits(platform: &Platform, ids: (&ProjectId, &RunId)) -> Response {
-    match refuse_over_limits(platform, ids).await {
+    match refuse_over_limits((&platform.runs, platform), ids).await {
         Ok(()) => error(StatusCode::BAD_REQUEST, "the call is over its limits"),
         Err(_) => internal(),
     }

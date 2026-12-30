@@ -191,8 +191,9 @@ its longest beside its longest request, answers `200 {status, body}`, `403 {erro
 request is not one `conductor` signed for a connector call within its time, `409 {error}` when the
 body is not facts each written one way, and nothing was recorded or sent, or not exactly the facts
 `conductor` recorded, and nothing was sent, `413 {error}` over 146 KiB, with nothing recorded or
-sent, or `502 {error}` when the run gets no answer: nothing was sent, as the call was not recorded
-or its connector has no credential; whether it was sent is
+sent, `503 {error}` when `conductor` could not be asked to record the call, so nothing was sent and it may
+be asked for again, or `502 {error}` when the run gets no answer: nothing was sent, as `conductor` refused
+to record the call or its connector has no credential; whether it was sent is
 uncertain, as no answer came, and it is recorded so; or it was answered and `conductor` did not
 take the answer.
 Provides the [outbound requests](../../contracts/internal/outbound.openapi.json) contract, only
@@ -276,8 +277,10 @@ sequenceDiagram
   H->>A: the call
   A->>A: its request signed by conductor for a connector call, or 403, and its body facts each written one way, or 409, nothing recorded or sent
   A->>C: record it, its request and its body as they came
-  alt refused or no answer
+  alt refused
     A-->>H: not recorded, 502, nothing sent
+  else no answer, or conductor failed
+    A-->>H: the record is away, 503, nothing sent
   else 201, the call as recorded: method, path and facts
     A->>A: its body exactly the recorded facts, or 409, nothing sent
     A->>V: the connector's credential

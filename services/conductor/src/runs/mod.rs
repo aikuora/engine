@@ -19,8 +19,9 @@ pub use adapters::scripts::script_sha256_of;
 pub use adapters::work::internal_router;
 pub use application::{
     StepAnswer, allow_step, answer_runs, call_of, end_step, fail, failed_of, hold_person,
-    mark_step, person_in, person_of, request_session_script, request_session_tool_call,
-    running_tool, session_run, session_runs, session_script_calls, step_of,
+    mark_step, note_refused, person_in, person_of, request_session_script,
+    request_session_tool_call, running_tool, session_run, session_runs, session_script_calls,
+    step_of,
 };
 pub use domain::{
     CallFacts, ENGINE_CHANGED, NewScript, RUN_SCRIPT, Refusal, RunCall, RunState, ScriptCall, Sent,

@@ -241,8 +241,8 @@ impl ScriptStore for PgRuns {
     }
 
     /// A run another work holds is being handed out or failed already, and is passed over rather
-    /// than waited for: its work may be waiting for the script's row. One whose write was approved and did not
-    /// leave yet is spared, since the person said yes to it.
+    /// than waited for: its work may be waiting for the script's row. One of a group whose write was approved and
+    /// did not leave yet is spared, since the person said yes to it.
     async fn fail_unended(
         &self,
         work: &mut Work,
@@ -254,8 +254,9 @@ impl ScriptStore for PgRuns {
              WHERE (project_id, id) IN (
                  SELECT project_id, id FROM run
                  WHERE parent_run_id = $1::uuid AND (state = 'waiting' OR state = 'queued'
-                       AND NOT EXISTS (SELECT 1 FROM step WHERE step.run_id = run.id
-                                         AND step.decision = 'wait' AND step.state = 'allowed'))
+                       AND NOT (parent_group IS NOT NULL AND EXISTS (
+                           SELECT 1 FROM step WHERE step.run_id = run.id
+                             AND step.decision = 'wait' AND step.state = 'allowed')))
                  FOR UPDATE SKIP LOCKED)
              RETURNING id::text",
         )

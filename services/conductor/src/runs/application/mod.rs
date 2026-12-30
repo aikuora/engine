@@ -16,7 +16,9 @@ mod take_back_runs;
 pub use answer_runs::{StepAnswer, answer_runs};
 pub use ask_together::ask_together;
 pub use attempts::{FinishError, allow_step, end_step, failed_of, finish_run, hold_person};
-pub use calls::{AskError, Asked, Decided, ask_call, mark_step, refuse_over_limits, step_of};
+pub use calls::{
+    AskError, Asked, Decided, ask_call, mark_step, note_refused, refuse_over_limits, step_of,
+};
 pub use hold_runs::hold_runs;
 pub use scripts::{
     ScriptError, ask_tool, keep_script_component, request_session_script, script_component,

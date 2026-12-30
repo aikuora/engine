@@ -55,14 +55,15 @@ impl PgRuns {
                     EXISTS (SELECT 1 FROM run script
                             WHERE script.id = run.parent_run_id
                               AND script.state NOT IN ('waiting', 'queued', 'running'))
-                        AND NOT EXISTS (SELECT 1 FROM step WHERE step.run_id = run.id
-                                          AND step.decision = 'wait' AND step.state <> 'waiting')
+                        AND NOT (run.parent_group IS NOT NULL AND EXISTS (
+                            SELECT 1 FROM step WHERE step.run_id = run.id
+                                          AND step.decision = 'wait' AND step.state <> 'waiting'))
                         AS script_ended,
-                    CASE WHEN parent_group IS NOT NULL THEN list_id ELSE
-                        (SELECT approval_id FROM step
+                    (SELECT CASE WHEN run.parent_group IS NULL THEN approval_id ELSE run.list_id END
+                         FROM step
                          WHERE step.project_id = run.project_id AND step.run_id = run.id
                            AND step.state = 'waiting'
-                         ORDER BY sequence LIMIT 1) END::text AS approval_id
+                         ORDER BY sequence LIMIT 1)::text AS approval_id
              FROM run WHERE project_id = $1::uuid AND id = $2::uuid",
         )
         .bind(project.as_str())
@@ -134,7 +135,8 @@ impl RunStore for PgRuns {
              FROM run LEFT JOIN run script ON script.id = run.parent_run_id
              WHERE run.id = $1::uuid AND run.state = 'running'
                AND (script.id IS NULL OR script.state IN ('waiting', 'queued', 'running')
-                    OR EXISTS (SELECT 1 FROM step WHERE step.run_id = run.id
+                    OR run.parent_group IS NOT NULL AND EXISTS (
+                               SELECT 1 FROM step WHERE step.run_id = run.id
                                  AND step.decision = 'wait' AND step.state <> 'waiting'))
              FOR UPDATE OF run",
         )

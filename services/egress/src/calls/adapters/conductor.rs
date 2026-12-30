@@ -9,6 +9,8 @@ use super::convert::{answer_to_wire, call_to_wire};
 
 const RECORDS: &str = "/internal/v1/records";
 const RECORDED: u16 = 201;
+/// The least status that says `conductor` failed, not that it refused.
+const FAILED: u16 = 500;
 
 #[derive(Clone)]
 pub struct ConductorRecorder {
@@ -33,6 +35,9 @@ async fn answered<T: serde::de::DeserializeOwned>(
         .post_json(path, body)
         .await
         .map_err(|error| unavailable(&error))?;
+    if answer.status >= FAILED {
+        return Err(PortError::Unavailable(answer.status.to_string()));
+    }
     if answer.status != RECORDED {
         return Err(PortError::Refused(answer.status.to_string()));
     }
