@@ -67,7 +67,7 @@ fn each_format_that_may_go_without_a_pattern_is_checked() {
     assert_eq!(fits(&address, &json!("https://shop.example/42")), Ok(()));
 }
 
-/// Interface attack 13: a pattern made to be slow, and one that looks elsewhere in its text.
+/// Interface attack 15: a pattern made to be slow, and one that looks elsewhere in its text.
 #[test]
 fn a_pattern_that_cannot_run_in_bounded_time_is_refused() {
     for pattern in ["(?=a)b", r"(a)\1", "(?:a{1000}){1000}", "("] {
@@ -113,7 +113,7 @@ fn a_schema_opens_no_file_and_no_address() {
     }
 }
 
-/// Interface attack 13: a small schema whose every rule fails for every item of a long list, inside
+/// Interface attack 15: a small schema whose every rule fails for every item of a long list, inside
 /// a choice, where the library would keep an error for each.
 #[test]
 fn a_schema_that_fails_everywhere_takes_neither_time_nor_memory_without_end() {
