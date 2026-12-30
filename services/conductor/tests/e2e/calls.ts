@@ -111,9 +111,10 @@ export class Platform {
     return this.answer(approval, version, node);
   }
 
-  /** Answers `approval` with the node `node` of its tree's version `version`. */
-  async answer(approval: string, version: number, node: string): Promise<Answer> {
-    const body = JSON.stringify({ tree_version: version, node });
+  /** Answers `approval` with the node `node` of its tree's version `version`, with the writes `out` taken
+   * out of a list. */
+  async answer(approval: string, version: number, node: string, out?: string[]): Promise<Answer> {
+    const body = JSON.stringify({ tree_version: version, node, taken_out: out });
     const headers = { "content-type": "application/json" };
     return this.ask(`/approvals/${approval}/answer`, { method: "POST", headers, body });
   }
