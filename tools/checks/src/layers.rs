@@ -15,7 +15,8 @@ mod tests;
 
 pub const RULE: &str = "layers";
 
-const LAYERS: [&str; 4] = ["domain", "application", "ports", "adapters"];
+/// The folders of a module.
+pub const LAYERS: [&str; 4] = ["domain", "application", "ports", "adapters"];
 
 /// What `domain` may not use: crates and standard modules that do I/O or read the clock.
 const IO: [&str; 13] = [
@@ -35,23 +36,14 @@ const IO: [&str; 13] = [
 ];
 
 pub fn run(root: &Path) -> Result<Vec<Violation>, CheckError> {
-    let files = sources::code_without_tests(root)?;
-    let rust: Vec<_> = files
-        .iter()
-        .filter(|file| {
-            file.relative.starts_with("services/")
-                && Path::new(&file.relative)
-                    .extension()
-                    .is_some_and(|extension| extension == "rs")
-        })
-        .collect();
+    let rust = sources::rust_of_services(root)?;
     let modules: BTreeSet<(String, String)> = rust
         .iter()
         .filter_map(|file| place(&file.relative))
         .map(|place| (place.unit, place.module))
         .collect();
     let mut violations = Vec::new();
-    for file in rust {
+    for file in &rust {
         let Some(place) = place(&file.relative) else {
             continue;
         };
