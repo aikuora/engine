@@ -2,7 +2,7 @@
 //! nothing more, a turn abandoned too often ends, and a turn goes on from where it stopped without
 //! asking the model again for an answer the record has, even one recorded as it let go to wait.
 
-use protocol::ModelProvider;
+use protocol::{ModelProvider, ScriptTool};
 use serde_json::{Value, json};
 
 use super::super::application::{Loop, Taken, take_up};
@@ -234,6 +234,15 @@ impl Tools for OutcomeAfterRead<'_> {
         step: (&AgentSessionId, &ToolStep),
     ) -> Result<Option<ToolRun>, StoreError> {
         self.0.platform.request(project, call, step).await
+    }
+
+    async fn request_script(
+        &self,
+        project: &ProjectId,
+        script: (&str, &[ScriptTool]),
+        step: (&AgentSessionId, &ToolStep),
+    ) -> Result<Option<ToolRun>, StoreError> {
+        self.0.platform.request_script(project, script, step).await
     }
 }
 

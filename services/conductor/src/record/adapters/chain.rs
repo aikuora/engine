@@ -11,6 +11,7 @@ use sqlx::{Connection, PgConnection};
 
 use crate::database::StoreError;
 use crate::ids::{OperatorId, PersonId, ProjectId, RevocationId, RunId, StepId, VersionId};
+use crate::runs::script_sha256_of;
 
 use super::super::ports::NewEntry;
 
@@ -37,10 +38,10 @@ macro_rules! insert_entry {
                  (project_id, run_id, kind, connector, method, path, outcome, content_id, issuer,
                   subject, person_id, revocation_id, sequence, session_id, session_step, agent,
                   provider, provider_kind, model, finish, step_id, asked_by, approved_by,
-                  tree_version, node, operator_id, version_id, seq)
+                  tree_version, node, operator_id, version_id, script_sha256, seq)
              SELECT $1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10, $11::uuid, $12::uuid,
                     $13, $14::uuid, $15, $16, $17, $18, $19, $20, $21::uuid, $22::uuid,
-                    $23::uuid, $24, $25, $26::uuid, $27::uuid, head.seq
+                    $23::uuid, $24, $25, $26::uuid, $27::uuid, $28, head.seq
              FROM head, told ",
             $conflict,
             " RETURNING id"
@@ -53,9 +54,10 @@ macro_rules! insert_entry {
 pub const UNCERTAIN: &str = concat!(
     next_seq!(),
     "INSERT INTO record_entry
-         (project_id, run_id, kind, connector, method, path, sequence, step_id, seq)
+         (project_id, run_id, kind, connector, method, path, sequence, step_id, script_sha256,
+          seq)
      SELECT c.project_id, c.run_id, 'external_call.uncertain', c.connector, c.method, c.path,
-            c.sequence, c.step_id, head.seq
+            c.sequence, c.step_id, c.script_sha256, head.seq
      FROM record_entry c, head, told WHERE c.id = $2 AND c.kind = 'external_call'
      ON CONFLICT DO NOTHING"
 );
@@ -90,8 +92,8 @@ pub async fn append(
     Ok(id)
 }
 
-/// Writes `entry` and its content with `insert`: the entry's id, or `None` when `insert` did
-/// nothing.
+/// Writes `entry` and its content with `insert`, naming the script its run is or was started by: the
+/// entry's id, or `None` when `insert` did nothing.
 async fn written(
     connection: &mut PgConnection,
     project: &ProjectId,
@@ -109,6 +111,10 @@ async fn written(
             .fetch_one(&mut *connection)
             .await?,
         ),
+        None => None,
+    };
+    let script = match entry.run {
+        Some(run) => script_sha256_of(&mut *connection, run).await?,
         None => None,
     };
     let model = entry.model;
@@ -144,6 +150,7 @@ async fn written(
         .bind(entry.tree.map(|(_, node)| node))
         .bind(entry.operator.map(OperatorId::as_str))
         .bind(entry.version.map(VersionId::as_str))
+        .bind(script)
         .fetch_optional(&mut *connection)
         .await?)
 }

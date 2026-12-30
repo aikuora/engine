@@ -3,6 +3,8 @@
 //! every governance request that changes something carries, and the governance API's cross-origin
 //! answers.
 
+mod component;
+
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::rejection::BytesRejection;
@@ -23,6 +25,8 @@ use utoipa::openapi::schema::{Object, ObjectBuilder, Type};
 use crate::governance::{Endpoint, Method};
 use crate::identity::Clients;
 use crate::ids::{ProjectId, RunId, StepId};
+
+pub use component::{NoComponentSent, SentComponent, component_answer};
 
 /// The largest request body conductor reads; anything larger is refused before it is parsed.
 pub const BODY_LIMIT_BYTES: usize = 128 * 1024;

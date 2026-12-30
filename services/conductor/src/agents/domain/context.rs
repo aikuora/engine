@@ -7,6 +7,8 @@ use std::collections::HashMap;
 use protocol::{Message, ModelCall, Tool, ToolResult};
 use serde_json::Value;
 
+use crate::runs::RUN_SCRIPT;
+
 use super::AgentSpec;
 use super::attempts::Answer;
 use super::events::{Event, Kept};
@@ -44,7 +46,15 @@ impl Earlier {
             } => {
                 tools.insert(tool_call_id.clone(), tool.clone());
             }
+            Event::Script { tool_call_id, .. } => {
+                tools.insert(tool_call_id.clone(), RUN_SCRIPT.to_owned());
+            }
             Event::ToolResult {
+                tool_call_id,
+                error,
+                ..
+            }
+            | Event::ScriptEnded {
                 tool_call_id,
                 error,
                 ..
@@ -200,6 +210,7 @@ mod tests {
             reasoning: None,
             output: 8192,
             tools: Vec::new(),
+            scripts: false,
         }
     }
 

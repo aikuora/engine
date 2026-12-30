@@ -3,6 +3,7 @@
 use tokio::task::JoinSet;
 
 use super::super::super::super::domain::{AskedTool, SCRIPTS_AT_ONCE, ToolDecision};
+use super::super::super::super::ports::NotAsked;
 use super::*;
 
 const LIMITS: &str = include_str!("../../../../../script/tests/limits.py");
@@ -65,7 +66,7 @@ async fn a_script_cannot_wait_on_the_clock_but_asyncio_goes_on() {
 struct Slow;
 
 impl ScriptCalls for Slow {
-    async fn ask(&self, _: &str, _: &AskedTool) -> Result<ToolDecision, String> {
+    async fn ask(&self, _: &str, _: &AskedTool) -> Result<ToolDecision, NotAsked> {
         tokio::time::sleep(Duration::from_secs(1)).await;
         Ok(ToolDecision::Returned("1".to_owned()))
     }
@@ -105,5 +106,24 @@ async fn scripts_at_their_limits_leave_the_one_beside_them_its_answer() {
     assert_eq!(beside.len(), SCRIPTS_AT_ONCE - 1);
     while let Some(ended) = beside.join_next().await {
         assert_eq!(ended.unwrap(), ScriptEnded::Stopped(ScriptStop::Time));
+    }
+}
+
+#[tokio::test]
+async fn a_text_too_large_to_take_from_a_script_ends_it() {
+    let runtime = runtime(SCRIPT_LIMITS).await;
+    for call in [
+        "host.call('x' * 90_000_000, '{}')",
+        "host.call('get_order', 'x' * 90_000_000)",
+        "host.print('x' * 90_000_000)",
+    ] {
+        let text = format!("from wit.imports.aikuora.script_v0_1 import host\n{call}");
+        let ended = ran(&runtime, &text).await.ended;
+        let message = "the script stopped with an error".to_owned();
+        let stopped = ScriptEnded::Failed {
+            message,
+            line: None,
+        };
+        assert_eq!(ended, stopped, "{call}");
     }
 }

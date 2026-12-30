@@ -2,19 +2,17 @@
 //! next build, the component it built, how it ended, and a version's component for its runs.
 
 use axum::Json;
-use axum::body::Bytes;
-use axum::extract::rejection::BytesRejection;
 use axum::extract::{DefaultBodyLimit, Path, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use protocol::{
-    BuildResult, COMPONENT_MAX_BYTES, COMPONENT_MEDIA_TYPE, MANIFEST_MAX_BYTES, ProjectsWithWork,
-    REFUSAL_MAX_CHARS, is_sha256,
+    BuildResult, COMPONENT_MAX_BYTES, MANIFEST_MAX_BYTES, ProjectsWithWork, REFUSAL_MAX_CHARS,
+    is_sha256,
 };
 use utoipa_axum::router::{OpenApiRouter, UtoipaMethodRouterExt};
 use utoipa_axum::routes;
 
-use crate::http::{error, internal};
+use crate::http::{NoComponentSent, SentComponent, component_answer, error, internal};
 use crate::ids::{ProjectId, VersionId};
 use crate::platform::Platform;
 
@@ -176,10 +174,8 @@ fn reported(body: BuildResult) -> Option<Result<Built, String>> {
     security(("project" = [])),
     responses(
         (status = 204, description = "Kept for the version."),
-        (status = 400, description = "The component's bytes could not be read whole, as when the connection dropped while they were sent; nothing is kept.", body = protocol::Error),
+        NoComponentSent,
         (status = 409, description = "No such version is building.", body = protocol::Error),
-        (status = 413, description = "The component is larger than 64 MiB.", body = protocol::Error),
-        (status = 415, description = "The body is not `application/wasm`.", body = protocol::Error),
         (status = 401, description = "No key, or one that is no caller's and not of a project key's form.", body = protocol::Error),
         (status = 403, description = "Another caller's key: `sandbox`'s, `egress`'s, or another project's own key, which is any key of a project key's form but this project's.", body = protocol::Error),
     ),
@@ -187,31 +183,8 @@ fn reported(body: BuildResult) -> Option<Result<Built, String>> {
 async fn keep_component_handler(
     State(platform): State<Platform>,
     Path((project, version)): Path<(String, String)>,
-    headers: HeaderMap,
-    body: Result<Bytes, BytesRejection>,
+    SentComponent(component): SentComponent,
 ) -> Response {
-    let media = headers.get(header::CONTENT_TYPE).map(HeaderValue::as_bytes);
-    if media != Some(COMPONENT_MEDIA_TYPE.as_bytes()) {
-        return error(
-            StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            "a component is application/wasm",
-        );
-    }
-    let component = match body {
-        Ok(component) => component,
-        Err(rejection) if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE => {
-            return error(
-                StatusCode::PAYLOAD_TOO_LARGE,
-                "the component is larger than 64 MiB",
-            );
-        }
-        Err(_) => {
-            return error(
-                StatusCode::BAD_REQUEST,
-                "the component could not be read whole",
-            );
-        }
-    };
     let Some((project, version)) = ids(&project, &version) else {
         return error(StatusCode::CONFLICT, NOT_BUILDING);
     };
@@ -246,20 +219,9 @@ async fn component_handler(
     State(platform): State<Platform>,
     Path((project, version)): Path<(String, String)>,
 ) -> Response {
-    let none = || {
-        error(
-            StatusCode::NOT_FOUND,
-            "no active version keeps such a component",
-        )
+    let read = match ids(&project, &version) {
+        Some((project, version)) => version_component(&platform.deploys, &project, &version).await,
+        None => Ok(None),
     };
-    let Some((project, version)) = ids(&project, &version) else {
-        return none();
-    };
-    match version_component(&platform.deploys, &project, &version).await {
-        Ok(Some(component)) => {
-            ([(header::CONTENT_TYPE, COMPONENT_MEDIA_TYPE)], component).into_response()
-        }
-        Ok(None) => none(),
-        Err(_) => internal(),
-    }
+    component_answer(read, "no active version keeps such a component")
 }

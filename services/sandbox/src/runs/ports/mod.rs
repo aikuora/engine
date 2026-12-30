@@ -45,15 +45,24 @@ pub trait CallRoute: Clone + Send + Sync + 'static {
     ) -> impl Future<Output = Result<Decision, String>> + Send;
 }
 
+/// Why `conductor` did not answer a tool a script asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotAsked {
+    /// It was not reached, or could not answer now: asking again may do.
+    Unreached,
+    /// It will not take the call, however often it is asked.
+    Refused,
+}
+
 /// `conductor`'s route for the tools a script calls, each run there as a run of its own.
 pub trait ScriptCalls: Clone + Send + Sync + 'static {
     /// What `conductor` answers the tool `asked` of the script `run_id`, however often it is asked;
-    /// fails with why it could not be asked.
+    /// fails with why it did not.
     fn ask(
         &self,
         run_id: &str,
         asked: &AskedTool,
-    ) -> impl Future<Output = Result<ToolDecision, String>> + Send;
+    ) -> impl Future<Output = Result<ToolDecision, NotAsked>> + Send;
 }
 
 /// What the runs of one process tell each other: that one ended, for the scripts that wait for a
@@ -108,6 +117,21 @@ pub struct Exits<C, E> {
 pub trait ComponentSource: Send + Sync {
     /// The bytes of the component the build of `version`, a checked id, kept.
     fn component(&self, version: &str) -> impl Future<Output = Result<Vec<u8>, PortError>> + Send;
+}
+
+/// The component a script began with, as `conductor` keeps it while the script waits, so it goes on
+/// with it in another build of the engine.
+pub trait ScriptComponents: Send + Sync {
+    /// The bytes kept for the script `run_id`; `None` when none are.
+    fn kept(&self, run_id: &str)
+    -> impl Future<Output = Result<Option<Vec<u8>>, PortError>> + Send;
+
+    /// Has `component` kept for the script `run_id`, which began with it.
+    fn keep(
+        &self,
+        run_id: &str,
+        component: Vec<u8>,
+    ) -> impl Future<Output = Result<(), PortError>> + Send;
 }
 
 /// Where a script runs: a fresh, isolated instance per attempt, within its limits, whose only way out

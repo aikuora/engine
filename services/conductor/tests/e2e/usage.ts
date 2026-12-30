@@ -98,14 +98,14 @@ async function recorded(on: Metered): Promise<Total[]> {
 }
 
 /** The executions the runs and the record themselves hold, per person who asked: each tool call,
- * whose run every call made, and each external call recorded before it left. */
+ * whose run every call made, a script's own run being none, and each external call recorded before it left. */
 async function executions(on: Metered): Promise<Total[]> {
   const rows = await sql(
     on,
     `SELECT coalesce(json_agg(json_build_object('meter', 'executions', 'kind', kind,
          'who', coalesce(person, '${UNKNOWN}'), 'quantity', quantity)), '[]')
      FROM (SELECT 'tool_call' AS kind, person_id::text AS person, count(*) AS quantity FROM run
-           WHERE project_id = $project GROUP BY person_id
+           WHERE project_id = $project AND tool <> 'run_script' GROUP BY person_id
            UNION ALL
            SELECT 'external_call', r.person_id::text, count(*) FROM record_entry e
              JOIN run r ON r.project_id = e.project_id AND r.id = e.run_id

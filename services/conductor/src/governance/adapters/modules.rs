@@ -54,8 +54,8 @@ impl RunQueue for Platform {
             NotApproved::Expired => RunState::Expired,
         };
         let stores = (&self.runs, self.sessions.as_ref());
-        if end_step(stores, work, project, unapproved, state).await? {
-            let finished = (unapproved.0, EntryKind::RunFinished);
+        for ended in end_step(stores, work, project, unapproved, state).await? {
+            let finished = (&ended, EntryKind::RunFinished);
             record_event_in(&self.record, work, project, finished, Some(state.as_str())).await?;
         }
         Ok(())

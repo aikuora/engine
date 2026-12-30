@@ -475,6 +475,57 @@ impl Platformed {
         self.send_to(&self.internal, WORK, call).await
     }
 
+    /// `sandbox`'s next work, taken by an engine whose scripts run on `component`.
+    pub async fn hand_out_on(&self, component: &str) -> Option<Value> {
+        let path = "/internal/v1/projects/{project_id}/work";
+        let sha256 = sha256(&self.database.admin, component.as_bytes()).await;
+        let call = Call::new("POST", path, &[&self.project])
+            .json(&json!({"script_component_sha256": sha256}));
+        let answer = self.send_to(&self.internal, WORK, call).await;
+        (answer.status == 200).then(|| answer.json())
+    }
+
+    /// `sandbox`'s request to make the call `sequence` of the script `run`, of `tool` with `input`.
+    pub async fn ask_tool(&self, run: &str, (sequence, tool, input): (u32, &str, &str)) -> Answer {
+        let path = "/internal/v1/projects/{project_id}/runs/{run_id}/script-calls";
+        let body = json!({"sequence": sequence, "tool": tool, "input": input});
+        let call = Call::new("POST", path, &[&self.project, run]).json(&body);
+        self.send_to(&self.internal, WORK, call).await
+    }
+
+    /// `sandbox` sends `component` for the script `run` to go on with.
+    pub async fn keep_script_component(&self, run: &str, component: &str) -> Answer {
+        let path = "/internal/v1/projects/{project_id}/runs/{run_id}/script-component";
+        let call = Call {
+            content_type: Some(protocol::COMPONENT_MEDIA_TYPE),
+            body: Some(component.to_owned()),
+            ..Call::new("PUT", path, &[&self.project, run])
+        };
+        self.send_to(&self.internal, WORK, call).await
+    }
+
+    /// The component kept for the script `run`, as `sandbox` reads it.
+    pub async fn script_component(&self, run: &str) -> Answer {
+        let path = "/internal/v1/projects/{project_id}/runs/{run_id}/script-component";
+        let call = Call::new("GET", path, &[&self.project, run]);
+        self.send_to(&self.internal, WORK, call).await
+    }
+
+    /// `sandbox`'s report of `run`'s attempt: its outcome, its output, and what a script asked the
+    /// system for.
+    pub async fn finish_as(
+        &self,
+        run: &str,
+        (outcome, output): (&str, &str),
+        refused: &[&str],
+    ) -> Answer {
+        let path = "/internal/v1/projects/{project_id}/runs/{run_id}/result";
+        let body = json!({"outcome": outcome, "output": output, "startup_micros": 1830,
+            "run_micros": 2400, "refused": refused});
+        let call = Call::new("POST", path, &[&self.project, run]).json(&body);
+        self.send_to(&self.internal, WORK, call).await
+    }
+
     /// `sandbox`'s report that `run`'s attempt ended with `outcome`.
     pub async fn finish(&self, run: &str, outcome: &str) -> Answer {
         let path = "/internal/v1/projects/{project_id}/runs/{run_id}/result";

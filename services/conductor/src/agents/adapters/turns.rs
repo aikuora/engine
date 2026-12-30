@@ -113,14 +113,14 @@ async fn run_ended(
     Ok(())
 }
 
-/// Keeps, as the session's next event, that the call of `sequence` of the run the tool step `step`
-/// started waits for `approval`, shown in `tree`, holding the session's row; each such call is saved once, so each
+/// Keeps, as the session's next event, that the call at `place` of what the tool step `step` started
+/// waits for `approval`, shown in `tree`, holding the session's row; each such call is saved once, so each
 /// event is kept once, and its origin names the call.
 async fn run_waits(
     work: &mut Work,
     (project, session): (&ProjectId, &AgentSessionId),
     step: &str,
-    (sequence, approval, tree): (u32, &ApprovalId, &InterfaceTree),
+    (place, approval, tree): (&str, &ApprovalId, &InterfaceTree),
 ) -> Result<(), StoreError> {
     let Some(tool) = ToolStep::parse(step) else {
         return Ok(());
@@ -138,7 +138,7 @@ async fn run_waits(
         approval_id: approval.to_string(),
         tree: tree.clone(),
     };
-    let origin = format!("{}/{sequence}", origin(&tool, event.kind()));
+    let origin = format!("{}/{place}", origin(&tool, event.kind()));
     let turn = i32::try_from(tool.turn).map_err(|_| unknown(step))?;
     let kept = (turn, origin.as_str());
     insert_event(
@@ -209,7 +209,7 @@ impl Sessions for SessionTurns {
         work: &'a mut Work,
         project: &'a ProjectId,
         (session, step): (&'a AgentSessionId, &'a str),
-        waits: (u32, &'a ApprovalId, &'a InterfaceTree),
+        waits: (&'a str, &'a ApprovalId, &'a InterfaceTree),
     ) -> RunsPending<'a, ()> {
         Box::pin(run_waits(work, (project, session), step, waits))
     }

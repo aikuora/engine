@@ -1,8 +1,10 @@
 //! The rules of a run, without I/O: its states, the effect an approval of one of its steps covers,
 //! the version whose component it runs, and, in `calls`, which of the calls a running run asks for
-//! may leave, each a step of the run, its facts in the canonical form `protocol` gives them.
+//! may leave, each a step of the run, its facts in the canonical form `protocol` gives them, and, in
+//! `scripts`, an agent's script and the runs it starts.
 
 mod calls;
+mod scripts;
 
 use std::borrow::Cow;
 
@@ -12,6 +14,11 @@ pub use calls::{
     CallFacts, Next, Refusal, Sent, Step, StepDecision, StepState, Steps, judge, next,
 };
 pub use protocol::{FactsError, canonical};
+pub use scripts::{
+    AskedTool, ENGINE_CHANGED, FEWER_CALLS, HandedScript, HeldScript, KeptCall, NewScript,
+    RUN_SCRIPT, SCRIPT_ENDED, SavedCall, ScriptAttempt, ScriptCall, ToolAnswer, ToolRefusal,
+    script_after_wait,
+};
 
 use crate::governance::{Endpoint, ToolName};
 use crate::ids::{AgentSessionId, ApprovalId, PersonId, RunId, VersionId};
@@ -86,14 +93,15 @@ impl RunState {
 }
 
 /// How a run's attempt ended, as `sandbox` reports it: the tool returned or failed, which ends the
-/// run; a call waits for its approval, which ends the attempt alone; or a replayed call differed
-/// from its saved step, which ends the run.
+/// run; a call waits for its approval, which ends the attempt alone; a replayed call differed
+/// from its saved step, which ends the run; or a script's component is not kept or no longer runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
     Succeeded,
     Failed,
     Waiting,
     Diverged,
+    EngineChanged,
 }
 
 impl Outcome {
@@ -103,6 +111,7 @@ impl Outcome {
             "failed" => Some(Self::Failed),
             "waiting" => Some(Self::Waiting),
             "diverged" => Some(Self::Diverged),
+            "engine_changed" => Some(Self::EngineChanged),
             _ => None,
         }
     }
@@ -112,7 +121,7 @@ impl Outcome {
     pub fn state(self) -> RunState {
         match self {
             Self::Succeeded => RunState::Succeeded,
-            Self::Failed => RunState::Failed,
+            Self::Failed | Self::EngineChanged => RunState::Failed,
             Self::Waiting => RunState::Waiting,
             Self::Diverged => RunState::Diverged,
         }
@@ -164,6 +173,20 @@ pub fn storable(output: &str) -> Cow<'_, str> {
     }
 }
 
+/// A value as it is stored: each NUL character in a text or a key, which PostgreSQL cannot keep,
+/// becomes U+FFFD.
+pub fn storable_value(value: Value) -> Value {
+    match value {
+        Value::String(text) => Value::String(storable(&text).into_owned()),
+        Value::Array(items) => items.into_iter().map(storable_value).collect(),
+        Value::Object(fields) => fields
+            .into_iter()
+            .map(|(key, item)| (storable(&key).into_owned(), storable_value(item)))
+            .collect(),
+        other => other,
+    }
+}
+
 /// A run handed out to `sandbox`: its tool, the input it runs with, and its version, the project's
 /// newest active one when its tool call was asked for; none for a project with no version.
 #[derive(Debug, Clone, PartialEq)]
@@ -180,13 +203,17 @@ pub struct Work {
 pub struct HandedOut {
     pub work: Work,
     pub component_sha256: Option<String>,
+    /// The script to run, for a run of one, which has no component of a version.
+    pub script: Option<HandedScript>,
 }
 
-/// A run that just ended, the step of the session that started it, if one did, and the person it
-/// acts for.
+/// A run that just ended and how, what started it, the step of a session or a script's run, if
+/// either did, and the person it acts for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ended {
     pub run: RunId,
+    pub state: RunState,
+    pub parent: Option<RunId>,
     pub session: Option<(AgentSessionId, String)>,
     pub person: Option<PersonId>,
 }
@@ -202,13 +229,24 @@ pub struct ToolCallView {
     pub approval: Option<ApprovalId>,
 }
 
-/// A running run held for one of its calls: its tool, the person it acts for, and the session
-/// step that started it, if one did.
+/// A running run held for one of its calls: its tool, the person it acts for, the session step that
+/// started it or its script, if one did, and its place among its script's calls, if it has one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Held {
     pub tool: ToolName,
     pub person: Option<PersonId>,
     pub session: Option<(AgentSessionId, String)>,
+    pub parent_call: Option<u32>,
+}
+
+impl Held {
+    /// The place of the run's call of `sequence` within what its session step started.
+    pub fn place(&self, sequence: u32) -> String {
+        match self.parent_call {
+            Some(call) => format!("{call}.{sequence}"),
+            None => sequence.to_string(),
+        }
+    }
 }
 
 /// A run a session's step started: the run, its session step, its tool, where it stands, its

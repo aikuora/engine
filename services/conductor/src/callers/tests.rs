@@ -28,7 +28,25 @@ const fn operation<'a>(contract: &'a str, method: &'a str, path: &'a str) -> Ope
 
 /// Each route of one project, with the values of its path in `PROJECT`, and whether it takes a
 /// body.
-const PROJECT_ROUTES: [(Operation, &[&str], bool); 6] = [
+const PROJECT_ROUTES: [(Operation, &[&str], bool); 8] = [
+    (
+        operation(
+            WORK,
+            "POST",
+            "/internal/v1/projects/{project_id}/runs/{run_id}/script-calls",
+        ),
+        &[PROJECT, NOTHING],
+        true,
+    ),
+    (
+        operation(
+            WORK,
+            "GET",
+            "/internal/v1/projects/{project_id}/runs/{run_id}/script-component",
+        ),
+        &[PROJECT, NOTHING],
+        false,
+    ),
     (
         operation(WORK, "POST", "/internal/v1/projects/{project_id}/work"),
         &[PROJECT],
@@ -85,6 +103,11 @@ const KEEP: Operation = operation(
     "PUT",
     "/internal/v1/projects/{project_id}/builds/{version_id}/component",
 );
+const KEEP_SCRIPT: Operation = operation(
+    WORK,
+    "PUT",
+    "/internal/v1/projects/{project_id}/runs/{run_id}/script-component",
+);
 const PROJECTS_WITH_WORK: Operation = operation(WORK, "GET", "/internal/v1/work/projects");
 const ATTEMPTS: Operation = operation(WORK, "POST", "/internal/v1/projects/{project_id}/attempts");
 const RECORD_ROUTES: [(Operation, &[&str]); 3] = [
@@ -137,15 +160,18 @@ async fn a_project_s_routes_refuse_every_key_but_that_project_s_own() {
         }
     }
     let component = || b"\0asm".to_vec();
-    let put = |door: Served| async move {
-        door.put(&KEEP, &[PROJECT, NOTHING], "application/wasm", component())
+    let put = |door: Served, keep: &'static Operation<'static>| async move {
+        door.put(keep, &[PROJECT, NOTHING], "application/wasm", component())
             .await
             .unwrap()
             .status
     };
-    assert_eq!(put(door).await, 401);
-    for key in [SANDBOX_KEY, EGRESS_KEY, other_project.as_str()] {
-        assert_eq!(put(self::door().await.with_key(key)).await, 403, "{key}");
+    for keep in [&KEEP, &KEEP_SCRIPT] {
+        assert_eq!(put(self::door().await, keep).await, 401);
+        for key in [SANDBOX_KEY, EGRESS_KEY, other_project.as_str()] {
+            let other = self::door().await.with_key(key);
+            assert_eq!(put(other, keep).await, 403, "{key}");
+        }
     }
 }
 

@@ -27,7 +27,7 @@ const SESSION: &str = "2c9d4e1f-7a3b-4c5d-8e6f-1a2b3c4d5e6f";
 /// Takes one queued run of `project`, in a transaction of its own: the run taken, if any.
 async fn claim(runs: &PgRuns, project: &ProjectId) -> Option<RunId> {
     let mut work = runs.begin(project).await.unwrap();
-    let claimed = runs.claim(&mut work, project).await.unwrap();
+    let claimed = runs.claim(&mut work, project, true).await.unwrap();
     work.commit().await.unwrap();
     claimed.map(|(work, _)| work.run)
 }
@@ -83,7 +83,7 @@ impl Sessions for Told {
         _work: &'a mut Work,
         _project: &'a ProjectId,
         _step: (&'a AgentSessionId, &'a str),
-        _waits: (u32, &'a ApprovalId, &'a InterfaceTree),
+        _waits: (&'a str, &'a ApprovalId, &'a InterfaceTree),
     ) -> Pending<'a, ()> {
         Box::pin(std::future::ready(Ok(())))
     }
@@ -116,6 +116,7 @@ fn succeeded() -> Finish<'static> {
         output: "{}",
         startup_micros: 1,
         run_micros: 2,
+        refused: &[],
     }
 }
 
@@ -132,13 +133,26 @@ async fn a_run_a_session_started_tells_it_when_it_ends_in_the_same_transaction_i
         refuses: true,
         ..Told::default()
     };
-    let refused = finish_run((&runs, &refusing), &record, &project, &running, succeeded()).await;
+    let refused = finish_run(
+        (&runs, &refusing, &record),
+        &record,
+        &project,
+        &running,
+        succeeded(),
+    )
+    .await;
     assert!(matches!(refused, Err(FinishError::Store(_))), "{refused:?}");
     assert_eq!(state(&database, &running).await, "running");
     let told = Told::default();
-    finish_run((&runs, &told), &record, &project, &running, succeeded())
-        .await
-        .unwrap();
+    finish_run(
+        (&runs, &told, &record),
+        &record,
+        &project,
+        &running,
+        succeeded(),
+    )
+    .await
+    .unwrap();
     assert_eq!(state(&database, &running).await, "succeeded");
     let queued = of_session(&database, "queued", "t1/a1/c2").await;
     let alone = run(&database, PROJECT, "waiting").await;

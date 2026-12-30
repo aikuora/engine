@@ -2,15 +2,33 @@
 //! formed that is not is an unknown error.
 
 use serde_json::Value;
-use sqlx::Row;
 use sqlx::postgres::PgRow;
+use sqlx::{PgConnection, Row};
 
 use crate::database::StoreError;
 use crate::governance::ToolName;
 use crate::ids::{AgentSessionId, PersonId, VersionId};
 
-use super::super::domain::{Ended, Work as RunWork};
+use super::super::domain::{Ended, Held, RunState, Work as RunWork};
 use super::postgres::{run_id, unknown};
+
+/// The tool of each of `runs`, and the declared name of the endpoint each of `steps` calls, read in
+/// the caller's transaction confined to their project, each as `(id, name)`.
+pub async fn names_of(
+    connection: &mut PgConnection,
+    (runs, steps): (&[String], &[String]),
+) -> Result<(Vec<(String, String)>, Vec<(String, String)>), StoreError> {
+    let tools = sqlx::query_as("SELECT id::text, tool FROM run WHERE id = ANY($1::uuid[])")
+        .bind(runs)
+        .fetch_all(&mut *connection)
+        .await?;
+    let endpoints =
+        sqlx::query_as("SELECT id::text, endpoint FROM step WHERE id = ANY($1::uuid[])")
+            .bind(steps)
+            .fetch_all(connection)
+            .await?;
+    Ok((tools, endpoints))
+}
 
 pub(super) fn tool(row: &PgRow) -> Result<ToolName, StoreError> {
     let tool: String = row.try_get("tool")?;
@@ -50,13 +68,38 @@ pub(super) fn session(
     }
 }
 
-/// What `RETURNING id::text, session_id::text, session_step, person_id::text` gives of a run.
-pub(super) type EndedRow = (String, Option<String>, Option<String>, Option<String>);
+/// A run held for one of its calls, with the session step that started it or its script.
+pub(super) fn held(row: &PgRow) -> Result<Held, StoreError> {
+    let call: Option<i32> = row.try_get("parent_call")?;
+    Ok(Held {
+        tool: tool(row)?,
+        person: person(row)?,
+        session: session(row.try_get("session_id")?, row.try_get("session_step")?)?,
+        parent_call: call
+            .map(|call| u32::try_from(call).map_err(|_| unknown(&call.to_string())))
+            .transpose()?,
+    })
+}
+
+/// What a run's end gives back: its id, its state, the run of the script that started it, the session
+/// and the step of it that did, and its person.
+pub(super) type EndedRow = (
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
 
 /// A run that just ended, as `EndedRow` gives it.
-pub(super) fn ended((run, started, step, person): EndedRow) -> Result<Ended, StoreError> {
+pub(super) fn ended(
+    (run, state, parent, started, step, person): EndedRow,
+) -> Result<Ended, StoreError> {
     Ok(Ended {
         run: run_id(&run)?,
+        state: RunState::parse(&state).ok_or_else(|| unknown(&state))?,
+        parent: parent.as_deref().map(run_id).transpose()?,
         session: session(started, step)?,
         person: person_id(person)?,
     })

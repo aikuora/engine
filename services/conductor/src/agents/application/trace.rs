@@ -1,19 +1,19 @@
 //! A session's trace for the builder: each turn's model steps and tool calls, in the order the turn
 //! took them, with their state, timing, provider, model, tokens, finish reason, tool, run state and
-//! error code, read from the record, metering, runs and the session's events. Never content: no
-//! message, answer, input or output.
+//! error code, and each tool a script called, read from the record, metering, runs and the session's
+//! events. Never content: no message, answer, script, input or output.
 
 use crate::database::StoreError;
 use crate::ids::{AgentSessionId, ProjectId};
 
 use super::super::domain::{ModelStep, ToolStep};
-use super::super::ports::{ModelTrace, SessionStore, ToolTrace, Traces};
+use super::super::ports::{ModelTrace, RunTrace, SessionStore, ToolTrace, Traces};
 
-/// One step of a turn: a model step, or a tool call with its run's state once it has a run.
+/// One step of a turn: a model step, or a tool call or a script with its run once it has one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TraceStep {
     Model(ModelTrace),
-    Tool(ToolTrace, Option<&'static str>),
+    Tool(ToolTrace, Option<RunTrace>),
 }
 
 impl TraceStep {
@@ -44,7 +44,7 @@ pub async fn trace(
     project: &ProjectId,
     session: &AgentSessionId,
 ) -> Result<Vec<TurnTrace>, StoreError> {
-    let runs = traces.run_states(project, session).await?;
+    let mut runs = traces.runs(project, session).await?;
     let mut steps: Vec<TraceStep> = traces
         .model_steps(project, session)
         .await?
@@ -52,9 +52,8 @@ pub async fn trace(
         .map(TraceStep::Model)
         .collect();
     for tool in store.tool_steps(project, session).await? {
-        let run = runs
-            .iter()
-            .find_map(|(step, state)| (*step == tool.step).then_some(*state));
+        let started = runs.iter().position(|run| run.step == tool.step);
+        let run = started.map(|place| runs.swap_remove(place));
         steps.push(TraceStep::Tool(tool, run));
     }
     steps.sort_by_key(TraceStep::place);

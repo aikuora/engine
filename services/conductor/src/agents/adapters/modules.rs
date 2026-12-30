@@ -1,7 +1,7 @@
 //! The loop's ports to deploys, credentials, the record and runs, through their public interfaces;
 //! and the sessions routes' to the record, for their refusals.
 
-use protocol::{Choice, Finish, ModelProvider, Tool};
+use protocol::{Choice, Finish, ModelProvider, ScriptTool, Tool};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -10,17 +10,21 @@ use crate::database::{StoreError, Work, unknown};
 use crate::deploys::newest_agent;
 use crate::governance::{DecideError, ToolName};
 use crate::identity::{ActingError, Caller};
-use crate::ids::{AgentSessionId, ProjectId};
+use crate::ids::{AgentSessionId, PersonId, ProjectId};
 use crate::metering::model_tokens_of;
 use crate::platform::Platform;
 use crate::record::{
     EntryKind, KeptOutcome, KeptStep, lose_model_call, record_caller_refused, session_model_steps,
 };
-use crate::runs::{RunState, request_session_tool_call, session_run, session_runs};
+use crate::runs::{
+    NewScript, RunState, ScriptCall, request_session_script, request_session_tool_call,
+    session_run, session_runs, session_script_calls,
+};
 
 use super::super::domain::{AgentSpec, Answer, KeptAttempt, ModelStep, ToolStep, turn_prefix};
 use super::super::ports::{
-    Deployed, KeyState, Keys, ModelTrace, Refusals, SessionStore, Steps, ToolRun, Tools, Traces,
+    CallTrace, Deployed, KeyState, Keys, ModelTrace, Refusals, RunTrace, SessionStore, Steps,
+    ToolRun, Tools, Traces,
 };
 
 impl Refusals for Platform {
@@ -58,6 +62,7 @@ impl Deployed for Platform {
             reasoning: newest.model.reasoning.map(reasoning),
             output: newest.model.output,
             tools,
+            scripts: newest.agent.scripts,
         }))
     }
 }
@@ -168,8 +173,7 @@ impl Tools for Platform {
         let Some(tool) = ToolName::parse(tool) else {
             return Ok(None);
         };
-        let person = self.agents.read(project, session).await?;
-        let Some(person) = person.and_then(|view| view.person) else {
+        let Some(person) = person_of(self, project, session).await? else {
             return Ok(None);
         };
         let step = step.to_string();
@@ -182,19 +186,63 @@ impl Tools for Platform {
                 Err(DecideError::NoGrant) => return Ok(None),
                 Err(DecideError::Store(error)) => return Err(error),
             };
-        Ok(Some(match accepted.state {
-            RunState::Waiting | RunState::Queued | RunState::Running => ToolRun::Going,
-            RunState::Rejected => ToolRun::Rejected,
-            RunState::Expired => ToolRun::Expired,
-            RunState::Succeeded | RunState::Failed | RunState::Diverged => {
-                let run = session_run(&self.runs, project, (session, &step)).await?;
-                ToolRun::Ended {
-                    succeeded: accepted.state == RunState::Succeeded,
-                    output: run.and_then(|run| run.output),
-                }
-            }
-        }))
+        tool_run(self, project, (session, &step), accepted.state)
+            .await
+            .map(Some)
     }
+
+    async fn request_script(
+        &self,
+        project: &ProjectId,
+        (text, tools): (&str, &[ScriptTool]),
+        (session, step): (&AgentSessionId, &ToolStep),
+    ) -> Result<Option<ToolRun>, StoreError> {
+        let Some(person) = person_of(self, project, session).await? else {
+            return Ok(None);
+        };
+        let step = step.to_string();
+        let script = NewScript { text, tools };
+        let (acting, asked) = ((project, &person), (session, step.as_str()));
+        let accepted = request_session_script(&self.runs, acting, script, asked).await?;
+        tool_run(self, project, asked, accepted.state)
+            .await
+            .map(Some)
+    }
+}
+
+/// The person of `session`, whom each tool it calls acts for.
+async fn person_of(
+    platform: &Platform,
+    project: &ProjectId,
+    session: &AgentSessionId,
+) -> Result<Option<PersonId>, StoreError> {
+    let session = platform.agents.read(project, session).await?;
+    Ok(session.and_then(|view| view.person))
+}
+
+/// Where the run the session step `step` started, which is `state`, stands for the loop.
+async fn tool_run(
+    platform: &Platform,
+    project: &ProjectId,
+    step: (&AgentSessionId, &str),
+    state: RunState,
+) -> Result<ToolRun, StoreError> {
+    let output = async || {
+        let run = session_run(&platform.runs, project, step).await?;
+        Ok::<_, StoreError>(run.and_then(|run| run.output))
+    };
+    Ok(match state {
+        RunState::Waiting | RunState::Queued | RunState::Running => ToolRun::Going,
+        RunState::Rejected => ToolRun::Rejected,
+        RunState::Expired => ToolRun::Expired,
+        RunState::Diverged => ToolRun::Diverged {
+            output: output().await?,
+        },
+        RunState::Succeeded | RunState::Failed => ToolRun::Ended {
+            succeeded: state == RunState::Succeeded,
+            output: output().await?,
+        },
+    })
 }
 
 /// A model step as the trace shows it, with the tokens metered for it.
@@ -224,6 +272,15 @@ fn model_trace(kept: KeptStep, tokens: &[(i64, String, i64)]) -> ModelTrace {
     }
 }
 
+fn call_trace(call: ScriptCall) -> CallTrace {
+    CallTrace {
+        tool: call.tool,
+        state: call.state.map_or("refused", RunState::as_str),
+        start: call.start,
+        duration_ms: call.took_ms,
+    }
+}
+
 impl Traces for Platform {
     async fn model_steps(
         &self,
@@ -242,15 +299,22 @@ impl Traces for Platform {
             .collect())
     }
 
-    async fn run_states(
+    async fn runs(
         &self,
         project: &ProjectId,
         session: &AgentSessionId,
-    ) -> Result<Vec<(String, &'static str)>, StoreError> {
+    ) -> Result<Vec<RunTrace>, StoreError> {
         let runs = session_runs(&self.runs, project, session).await?;
+        let mut calls = session_script_calls(&self.runs, project, session).await?;
         Ok(runs
             .into_iter()
-            .map(|run| (run.step, run.state.as_str()))
+            .map(|run| RunTrace {
+                calls: calls
+                    .remove(&run.step)
+                    .map(|calls| calls.into_iter().map(call_trace).collect()),
+                step: run.step,
+                state: run.state.as_str(),
+            })
             .collect())
     }
 }

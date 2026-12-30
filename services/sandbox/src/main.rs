@@ -36,7 +36,8 @@ use crate::project::{Builds, IDLE_LIMIT, Runs};
 use builds::{ComponentReader, ConductorBuilds, NodeCompiler};
 use runs::{
     ComponentRuntime, ConductorCalls, ConductorComponents, ConductorScriptCalls, ConductorWork,
-    EgressGate, Exits, Kept, PythonRuntime, RUN_LIMITS, Running, SCRIPT_LIMITS, ScriptComponent,
+    EgressGate, Exits, Kept, KeptScripts, PythonRuntime, RUN_LIMITS, Running, SCRIPT_LIMITS,
+    ScriptComponent,
 };
 use supervisor::{ConductorIndex, ConductorRecord, Lodging, PROVEN, Processes};
 use walls::{ENCLOSED, WARDEN};
@@ -48,7 +49,7 @@ type ProjectRuns = Running<
         ComponentRuntime<ConductorComponents>,
         ConductorCalls,
         EgressGate,
-        PythonRuntime,
+        PythonRuntime<ConductorComponents>,
         ConductorScriptCalls,
     >,
 >;
@@ -178,7 +179,13 @@ fn project_runs(
     let folder = config.compiled.join(project);
     let scripts = PythonRuntime::new(
         ScriptComponent::at(&config.script)?,
-        Kept::new(folder.join("scripts"), key.clone()),
+        (
+            KeptScripts {
+                current: Kept::new(folder.join("scripts"), key.clone()),
+                earlier: Kept::new(folder.join("scripts/earlier"), key.clone()),
+            },
+            ConductorComponents::new(units.conductor.clone(), project),
+        ),
         SCRIPT_LIMITS,
     )?;
     let kept = Kept::new(folder, key);

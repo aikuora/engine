@@ -2,6 +2,8 @@
 //! approval of a step, the component a run's version keeps, what decides each call a run asks for
 //! and the answers its steps got, the record, and the sessions a run's waits and end move.
 
+mod scripts;
+
 use std::future::Future;
 use std::pin::Pin;
 
@@ -13,19 +15,23 @@ use crate::identity::{ActingError, Caller};
 use crate::ids::{AgentSessionId, ApprovalId, PersonId, ProjectId, RunId, StepId, VersionId};
 use crate::trees::InterfaceTree;
 
+pub use scripts::ScriptStore;
+
 use super::domain::{
     CallFacts, Ended, Held, Outcome, Refusal, RunCall, RunState, SessionRun, Step, StepDecision,
     StepState, Steps, ToolCallView, Work as RunWork,
 };
 
 /// A new run, before it is stored: the person it acts for, its version, and the session step that
-/// asked for it, if one did. It is queued at once.
+/// asked for it, or the script's run that did and the call's place in it, if either did. It is queued
+/// at once.
 pub struct NewRun<'a> {
     pub person: &'a PersonId,
     pub tool: &'a ToolName,
     pub input: &'a Value,
     pub version: Option<&'a VersionId>,
     pub session: Option<(&'a AgentSessionId, &'a str)>,
+    pub parent: Option<(&'a RunId, u32)>,
 }
 
 /// A new step of a run, before it is saved.
@@ -37,12 +43,15 @@ pub struct NewStep<'a> {
     pub decision: StepDecision,
 }
 
-/// How a run's attempt ended, as `sandbox` reported it, and its time in `sandbox`.
+/// How a run's attempt ended, as `sandbox` reported it, its time in `sandbox`, and what a script
+/// asked the system for and was refused.
+#[derive(Clone, Copy)]
 pub struct Finish<'a> {
     pub outcome: Outcome,
     pub output: &'a str,
     pub startup_micros: u64,
     pub run_micros: u64,
+    pub refused: &'a [String],
 }
 
 pub trait RunStore: Sync {
@@ -58,14 +67,16 @@ pub trait RunStore: Sync {
     ) -> impl Future<Output = Result<RunId, StoreError>> + Send;
 
     /// Takes one queued run, marks it running as part of `work`, and returns it with the person
-    /// it acts for; no other caller gets it.
+    /// it acts for; no other caller gets it. A script is taken only with `scripts`.
     fn claim(
         &self,
         work: &mut Work,
         project: &ProjectId,
+        scripts: bool,
     ) -> impl Future<Output = Result<Option<(RunWork, Option<PersonId>)>, StoreError>> + Send;
 
-    /// Holds `run`'s row until `work` ends, if it is running: what its calls are decided with.
+    /// Holds `run`'s row until `work` ends, if it is running and so is the script that started it,
+    /// if one did: what its calls are decided with.
     fn hold_running(
         &self,
         work: &mut Work,
@@ -301,12 +312,13 @@ pub type Acting<'a> = (&'a RunId, Option<&'a PersonId>);
 /// each refused tool call of a known person.
 pub trait RunRecorder: Sync {
     /// Records, as part of `work`, that the run started, once however often it is handed out,
-    /// counting its tool call then.
+    /// counting its tool call then, when it is `counted` as one, as a script is not.
     fn record_started(
         &self,
         work: &mut Work,
         project: &ProjectId,
         started: Acting<'_>,
+        counted: bool,
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
 
     /// Records, as part of `work`, how one attempt of the run ended, as the state its outcome
@@ -319,12 +331,29 @@ pub trait RunRecorder: Sync {
         ended: (RunState, u64),
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
 
-    /// Records that `person`'s tool call was refused for `reason`, unless they had as many
-    /// refusals recorded as the record keeps per person within its period.
+    /// Records, as part of `work`, that `run` ended as `state` with no attempt of its own.
+    fn record_ended(
+        &self,
+        work: &mut Work,
+        project: &ProjectId,
+        ended: (&RunId, RunState),
+    ) -> impl Future<Output = Result<(), StoreError>> + Send;
+
+    /// Records, as part of `work`, each function of the system the script `run` was refused.
+    fn record_system_refused(
+        &self,
+        work: &mut Work,
+        project: &ProjectId,
+        refused: (&RunId, &[String]),
+    ) -> impl Future<Output = Result<(), StoreError>> + Send;
+
+    /// Records that `person`'s tool call was refused for `reason`, naming the script `run` that
+    /// asked for it, if one did, unless they had as many refusals recorded as the record keeps per
+    /// person within its period.
     fn record_refused(
         &self,
         project: &ProjectId,
-        person: &PersonId,
+        refused: (&PersonId, Option<&RunId>),
         reason: &str,
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
 
@@ -352,13 +381,13 @@ pub trait Sessions: Send + Sync {
         step: (&'a AgentSessionId, &'a str),
     ) -> Pending<'a, ()>;
 
-    /// Tells `session`, as part of `work`, that the call of `sequence` of the run its step `step`
-    /// started waits for `approval`, shown in `tree`, once for each such call.
+    /// Tells `session`, as part of `work`, that the call at `place` of what its step `step` started
+    /// waits for `approval`, shown in `tree`, once for each such call.
     fn run_waits<'a>(
         &'a self,
         work: &'a mut Work,
         project: &'a ProjectId,
         step: (&'a AgentSessionId, &'a str),
-        waits: (u32, &'a ApprovalId, &'a InterfaceTree),
+        waits: (&'a str, &'a ApprovalId, &'a InterfaceTree),
     ) -> Pending<'a, ()>;
 }

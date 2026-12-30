@@ -1,13 +1,19 @@
 //! The use cases of runs: asking for a tool call under the project's newest version, queued at
 //! once, handing it out with its version's component, reading it, and failing the runs a
 //! revocation leaves without what they need; in `calls`, deciding each call it asks for as a step,
-//! and in `attempts`, how each attempt ends and the approval that lets a waiting step leave.
+//! in `attempts`, how each attempt ends and the approval that lets a waiting step leave, and in
+//! `scripts`, an agent's script and the runs it starts.
 
 mod attempts;
 mod calls;
+mod scripts;
 
 pub use attempts::{FinishError, allow_step, end_step, finish_run, hold_person};
 pub use calls::{AskError, Asked, Decided, ask_call, mark_step, refuse_over_limits, step_of};
+pub use scripts::{
+    ScriptError, ask_tool, keep_script_component, request_session_script, script_component,
+    session_script_calls,
+};
 
 use serde_json::Value;
 
@@ -17,7 +23,7 @@ use crate::identity::{ActingError, Caller};
 use crate::ids::{AgentSessionId, PersonId, ProjectId, RunId};
 
 use super::domain::{Ended, HandedOut, RunCall, RunState, SessionRun, ToolCallView};
-use super::ports::{Components, Governor, NewRun, RunRecorder, RunStore, Sessions};
+use super::ports::{Components, Governor, NewRun, RunRecorder, RunStore, ScriptStore, Sessions};
 
 /// A tool call accepted: its run, and where it stands.
 #[derive(Debug)]
@@ -98,7 +104,9 @@ pub async fn request_session_tool_call(
     }
     let decided = match governor.decide(project, tool).await {
         Err(DecideError::NoGrant) => {
-            recorder.record_refused(project, person, NO_GRANT).await?;
+            recorder
+                .record_refused(project, (person, None), NO_GRANT)
+                .await?;
             return Err(DecideError::NoGrant);
         }
         decided => decided?,
@@ -125,6 +133,7 @@ async fn start(
         input,
         version: decided.version.as_ref(),
         session,
+        parent: None,
     };
     let run = store.create(work, project, new).await?;
     Ok(Accepted {
@@ -154,17 +163,28 @@ pub async fn session_runs(
 /// Hands out one queued run, once, with the SHA-256 of the component its version's build kept. Its
 /// first start is recorded, with its tool call counted, in the transaction that marks it running,
 /// so a run handed out again after it waited counts nothing more; the SHA-256 is read in that
-/// transaction too, so a run whose component cannot be read stays queued and counts nothing.
+/// transaction too, so a run whose component cannot be read stays queued and counts nothing. A
+/// script is handed out only to a `sandbox` that names, in `scripts`, the component it runs new ones
+/// on, and counts no tool call: only the tools it calls do.
 pub async fn hand_out_work(
-    (store, components, recorder): (&impl RunStore, &impl Components, &impl RunRecorder),
+    (store, components, recorder): (&impl ScriptStore, &impl Components, &impl RunRecorder),
     project: &ProjectId,
+    scripts: Option<&str>,
 ) -> Result<Option<HandedOut>, StoreError> {
     let mut claim = store.begin(project).await?;
-    let Some((work, person)) = store.claim(&mut claim, project).await? else {
+    let Some((work, person)) = store.claim(&mut claim, project, scripts.is_some()).await? else {
         return Ok(None);
     };
+    let script = match scripts {
+        Some(component) => {
+            let begun = (&work.run, component);
+            store.begin_script(&mut claim, project, begun).await?
+        }
+        None => None,
+    };
+    let started = (&work.run, person.as_ref());
     recorder
-        .record_started(&mut claim, project, (&work.run, person.as_ref()))
+        .record_started(&mut claim, project, started, script.is_none())
         .await?;
     let component_sha256 = match &work.version {
         Some(version) => components.component_sha256(&mut claim, version).await?,
@@ -174,20 +194,27 @@ pub async fn hand_out_work(
     Ok(Some(HandedOut {
         work,
         component_sha256,
+        script,
     }))
 }
 
-/// Tells the session that started `ended`, if one did, as part of `work`.
+/// Tells what started `ended`, its session or its script, if either did, as part of `work`: the
+/// script, when it ended with it.
 pub(super) async fn tell(
-    sessions: &dyn Sessions,
+    (store, sessions): (&impl ScriptStore, &dyn Sessions),
     work: &mut Work,
     project: &ProjectId,
     ended: &Ended,
-) -> Result<(), StoreError> {
-    match &ended.session {
-        Some((session, step)) => sessions.run_ended(work, project, (session, step)).await,
-        None => Ok(()),
+) -> Result<Option<RunId>, StoreError> {
+    if let Some((session, step)) = &ended.session {
+        sessions.run_ended(work, project, (session, step)).await?;
     }
+    let Some(script) = &ended.parent else {
+        return Ok(None);
+    };
+    let moved = (script, ended);
+    let stopped = scripts::goes_on((store, sessions), work, project, moved).await?;
+    Ok(stopped.then(|| script.clone()))
 }
 
 /// The tool call `run`, only to the person it acts for, read in a work that first checks
@@ -250,11 +277,11 @@ pub async fn call_of(
 }
 
 /// Fails every run of one of `tools` that waits or is queued, because what it depended on was
-/// revoked; `reason` is its output. Each session that started one is told, and each pending
+/// revoked; `reason` is its output. Each session or script that started one is told, and each pending
 /// approval of one is cancelled, in the same transaction. Running runs are left to end, their
 /// calls refused.
 pub async fn fail(
-    (store, sessions, governor): (&impl RunStore, &dyn Sessions, &impl Governor),
+    (store, sessions, governor): (&impl ScriptStore, &dyn Sessions, &impl Governor),
     project: &ProjectId,
     tools: &[ToolName],
     reason: &str,
@@ -264,7 +291,7 @@ pub async fn fail(
         .fail_unstarted(&mut work, (project, tools), reason)
         .await?;
     for ended in &failed {
-        tell(sessions, &mut work, project, ended).await?;
+        tell((store, sessions), &mut work, project, ended).await?;
     }
     let failed: Vec<RunId> = failed.into_iter().map(|ended| ended.run).collect();
     governor.cancel_approvals(&mut work, &failed).await?;

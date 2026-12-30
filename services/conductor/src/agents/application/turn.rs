@@ -11,7 +11,7 @@ use tokio::time::Instant;
 
 use super::super::domain::{
     Answer, Done, Event, Kept, MAX_ANSWERS, MAX_CHOICES, Ran, Stop, TAKEN_AT_MOST, TURN_SECONDS,
-    ToolStep, answer_origin,
+    ToolStep, answer_origin, run_script,
 };
 use super::super::ports::{Clock, Held, Models, TurnError, TurnState};
 use super::answer::Answered;
@@ -25,7 +25,7 @@ pub enum Taken {
     Waits,
 }
 
-/// A turn as one take-up of it goes: what it holds, its number, its agent, the tools it offers,
+/// A turn as one take-up of it goes: what it holds, its number, its agent, the tools it offers, whether it writes scripts,
 /// the session's events, its answers so far, the model step it asks and whether its text was
 /// shown, and when its time runs out.
 pub(super) struct Turn<'h> {
@@ -33,6 +33,7 @@ pub(super) struct Turn<'h> {
     pub number: u32,
     pub agent: String,
     pub offered: Vec<Tool>,
+    pub scripts: bool,
     pub past: Vec<Kept>,
     pub done: Vec<Done>,
     pub asking: Option<String>,
@@ -43,6 +44,17 @@ pub(super) struct Turn<'h> {
 impl Turn<'_> {
     pub fn expired(&self) -> bool {
         Instant::now() >= self.deadline
+    }
+
+    pub fn offers(&self, tool: &str) -> bool {
+        self.offered.iter().any(|offered| offered.name == tool)
+    }
+
+    /// Whether an earlier take-up kept the script of the tool call `tool_call_id`.
+    pub fn kept_script(&self, tool_call_id: &str) -> bool {
+        self.past.iter().any(|kept| {
+            matches!(&kept.event, Event::Script { tool_call_id: kept, .. } if kept == tool_call_id)
+        })
     }
 
     /// The tool result kept for `tool_call_id` by an earlier take-up, if one was.
@@ -99,8 +111,12 @@ impl<S: Stores, P: Modules, M: Models, C: Clock> Loop<'_, S, P, M, C> {
         let offered = if let Some(offered) = state.offered {
             offered
         } else {
-            self.store.offer(held, &agent.tools).await?;
-            agent.tools
+            let mut offered = agent.tools;
+            if agent.scripts {
+                offered.push(run_script(&offered));
+            }
+            self.store.offer(held, &offered).await?;
+            offered
         };
         let past = self.store.history(&held.project, &held.session).await?;
         let left = TURN_SECONDS.saturating_sub(state.elapsed_seconds);
@@ -109,6 +125,7 @@ impl<S: Stores, P: Modules, M: Models, C: Clock> Loop<'_, S, P, M, C> {
             number: state.turn,
             agent: state.agent,
             offered,
+            scripts: agent.scripts,
             past,
             done: Vec::new(),
             asking: state.model_step,

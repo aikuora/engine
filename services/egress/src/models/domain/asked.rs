@@ -240,6 +240,25 @@ mod tests {
     }
 
     #[test]
+    fn a_call_offers_the_most_tools_of_an_agent_and_the_one_that_runs_a_script() {
+        let offering = |count: usize| {
+            let tools: Vec<Value> = (0..count)
+                .map(|each| {
+                    let mut tool = tool();
+                    tool["name"] = format!("tool_{each}").into();
+                    tool
+                })
+                .collect();
+            read(&request(call(json!([user()]), tools.into())))
+        };
+        assert!(offering(MODEL_CALL_TOOLS_MAX).is_ok());
+        assert_eq!(
+            offering(MODEL_CALL_TOOLS_MAX + 1).unwrap_err(),
+            Invalid::Value
+        );
+    }
+
+    #[test]
     fn what_is_no_answerable_conversation_is_refused() {
         let chose = json!({"role": "assistant", "text": "", "replay": null, "choices": [
             {"id": "c1", "tool": "add_note", "input": {}}

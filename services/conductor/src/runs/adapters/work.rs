@@ -1,4 +1,5 @@
-//! The work API `sandbox` uses: a run handed out, each call it asks for, and how it ended.
+//! The work API `sandbox` uses: a run handed out, each call it asks for, and how it ended; what only a
+//! script asks is in `script_work`.
 
 use axum::Json;
 use axum::extract::{DefaultBodyLimit, Path, State};
@@ -26,10 +27,13 @@ pub fn internal_router() -> OpenApiRouter<Platform> {
         .routes(routes!(work_handler))
         .routes(routes!(call_handler).layer(DefaultBodyLimit::max(protocol::CALL_MAX_BYTES)))
         .routes(routes!(result_handler))
+        .merge(super::script_work::router())
 }
 
 /// Hands out one queued run, once, and marks it running, with its version and the SHA-256 of the
-/// component that version's build kept, which is the only component its tool may run from.
+/// component that version's build kept, which is the only component its tool may run from. A script
+/// is handed out only when the request names the component its `sandbox` runs new ones on, with the
+/// one it first ran on, which is the only one it goes on with.
 #[utoipa::path(
     post,
     path = "/internal/v1/projects/{project_id}/work",
@@ -54,12 +58,12 @@ async fn work_handler(
     let Ok(project) = ProjectId::parse(&project) else {
         return error(StatusCode::NOT_FOUND, "no such project");
     };
-    let component = asked.script_component_sha256;
-    if component.is_some_and(|sha256| !protocol::is_sha256(&sha256)) {
+    let scripts = asked.script_component_sha256.as_deref();
+    if scripts.is_some_and(|sha256| !protocol::is_sha256(sha256)) {
         return error(StatusCode::BAD_REQUEST, "the component is no SHA-256");
     }
     let stores = (&platform.runs, &platform.deploys, &platform);
-    match hand_out_work(stores, &project).await {
+    match hand_out_work(stores, &project, scripts).await {
         Ok(Some(handed)) => Json(work_body(handed)).into_response(),
         Ok(None) => StatusCode::NO_CONTENT.into_response(),
         Err(_) => internal(),
@@ -70,6 +74,7 @@ fn work_body(
     HandedOut {
         work,
         component_sha256,
+        script,
     }: HandedOut,
 ) -> protocol::Work {
     protocol::Work {
@@ -78,7 +83,7 @@ fn work_body(
         input: work.input,
         version_id: work.version.map(|version| version.to_string()),
         component_sha256,
-        script: None,
+        script: script.map(super::script_work::script_body),
     }
 }
 
@@ -174,8 +179,8 @@ async fn over_limits(platform: &Platform, ids: (&ProjectId, &RunId)) -> Response
     security(("project" = [])),
     responses(
         (status = 204, description = "Stored: the run ended, or, for `waiting`, waits for its call's approval or is queued again once that came."),
-        (status = 400, description = "The result is not valid: an unknown outcome, or an output over its limit.", body = protocol::Error),
-        (status = 409, description = "The run is not running, or it reports `waiting` with no call that waits for its approval.", body = protocol::Error),
+        (status = 400, description = "The result is not valid: an unknown outcome, an output over its limit, or a function of the system that is no name.", body = protocol::Error),
+        (status = 409, description = "The run is not running, or it reports `waiting` with no call that waits for its approval, or, for a script, before its component is kept.", body = protocol::Error),
         (status = 401, description = "No key, or one that is no caller's and not of a project key's form.", body = protocol::Error),
         (status = 403, description = "Another caller's key: `sandbox`'s, `egress`'s, or another project's own key, which is any key of a project key's form but this project's.", body = protocol::Error),
     ),
@@ -189,7 +194,7 @@ async fn result_handler(
     let (Ok(project), Ok(run)) = (ProjectId::parse(&project), RunId::parse(&run)) else {
         return not_running();
     };
-    let within = body.output.chars().count() <= OUTPUT_MAX_CHARS;
+    let within = body.output.chars().count() <= OUTPUT_MAX_CHARS && body.names_what_was_refused();
     let (Some(outcome), true) = (Outcome::parse(&body.outcome), within) else {
         return error(StatusCode::BAD_REQUEST, "invalid result");
     };
@@ -199,13 +204,14 @@ async fn result_handler(
         output: &output,
         startup_micros: body.startup_micros,
         run_micros: body.run_micros,
+        refused: &body.refused,
     };
-    let stores = (&platform.runs, platform.sessions.as_ref());
+    let stores = (&platform.runs, platform.sessions.as_ref(), &platform);
     match finish_run(stores, &platform, &project, &run, finish).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(refusal @ (FinishError::NotRunning | FinishError::NoWait)) => {
-            error(StatusCode::CONFLICT, refusal.to_string())
-        }
+        Err(
+            refusal @ (FinishError::NotRunning | FinishError::NoWait | FinishError::NoComponent),
+        ) => error(StatusCode::CONFLICT, refusal.to_string()),
         Err(FinishError::Store(_)) => internal(),
     }
 }

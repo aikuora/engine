@@ -135,7 +135,7 @@ flowchart LR
   agents -- "the newest version's agent and its tools" --> deploys
   agents -- "is the provider's key live?" --> credentials
   agents -- "the session's model steps, mark one uncertain, record a refused request" --> record
-  agents -- "a tool call of a session step, its run" --> runs
+  agents -- "a tool call or a script of a session step, its run, what a script called" --> runs
   agents -- "tokens of each answer" --> metering
   agents -- "is this the operator's project?" --> tenancy
   agents -- "model calls, streamed" --> egress
@@ -271,8 +271,10 @@ no I/O to port and only `domain` and `adapters`, and its `mod.rs` is its public 
   When a run ends, by its result or failed by a revocation, the run's session is told through
   `Sessions` in the same transaction, which agents' `SessionTurns` serves, queuing a turn that waits
   for it. A session step asks for its tool call once: asked again, it gets the run it started.
+  runs also owns `script` and `script_component`. A [script](#scripts) an agent wrote is a run of the
+  tool `run_script`, and each tool it calls a run of its own that names it as its parent.
   Interface: the tool-call routes, the work routes with the call route, `request_session_tool_call`,
-  `session_run`, `session_runs`, `allow_step`, which lets an approved step leave and queues its run,
+  `request_session_script`, `session_script_calls`, `session_run`, `session_runs`, `allow_step`, which lets an approved step leave and queues its run,
   `hold_person`, the person a run acts for, `step_of` and `mark_step`, the record's read and marking
   of a step, `running_tool`, `call_of`, `fail`, which fails the waiting and queued runs of the tools
   a revocation covers with its reason and cancels their approvals, `end_step`, which ends a step
@@ -476,7 +478,8 @@ no I/O to port and only `domain` and `adapters`, and its `mod.rs` is its public 
   its output 1 to 65,536 tokens, 8,192 by default) and agents (at most 16, each with a description of
   1 to 1,024 characters, instructions of 1 byte to 32 KiB, a declared model and at most 64 declared
   tools, each with an input schema of at most 16 KiB) are checked so too, each name unique among its
-  kind. A kept manifest, with its text's hash, is measured against what the project's admins
+  kind. An agent with `scripts` offers no tool named `run_script` or as a word Python reserves, since
+  its scripts call each tool as a function; the refusal names the tool. A kept manifest, with its text's hash, is measured against what the project's admins
   approved, the values of every Grant not revoked, for the changes that wait for a project admin: a
   connector that is new or whose host or credential kind changed, an endpoint that is new or whose
   method, path, effect or facts changed, and a tool that is new or uses an endpoint it did not use
@@ -632,7 +635,8 @@ no I/O to port and only `domain` and `adapters`, and its `mod.rs` is its public 
   then is refused. Each event is kept once by its origin, with a sequence one past the last, so a
   turn taken up again keeps nothing twice: the message, each whole answer that says something or
   ends the turn, an attempt whose shown text is dropped, each tool call once its answer is recorded,
-  its wait for approval with the tree the approval is shown in, its result, and the turn's end with its reason (`answered`,
+  its wait for approval with the tree the approval is shown in, its result, a [script](#scripts) and
+  how it ended in place of a tool call and its result, and the turn's end with its reason (`answered`,
   `too_many_answers`, `too_many_tool_calls`, `turn_too_long`, `output_limit`, `key_missing`,
   `key_revoked`, `provider_failed` with its code, `agent_gone`). A replica takes a queued turn
   with `FOR UPDATE SKIP LOCKED` under a 30-second lease it renews every 10 seconds, and every write
@@ -674,8 +678,8 @@ no I/O to port and only `domain` and `adapters`, and its `mod.rs` is its public 
   gives its place back. Each refusal of a session's route is recorded with the token's person and
   why (`not_found`, `no_agent`, `invalid`, a body that is not one such request among them, `busy`,
   `too_many_streams`), within the record's cap.
-  The trace reads the record, metering, runs and the events' tool calls,
-  never content. Interface: `PgAgents`, `EgressModels`, `SessionTurns`, `serve_turns`, `Streams`,
+  The trace reads the record, metering, runs and the events' tool calls, and of a script each tool
+  it called with its state and times, never content. Interface: `PgAgents`, `EgressModels`, `SessionTurns`, `serve_turns`, `Streams`,
   the platform API's session routes with the stream and the operation API's sessions and trace.
 
 - **events** owns `event`, `feed_head` and `feed_floor`: the engine's event feed. Every numbered
@@ -751,6 +755,40 @@ stateDiagram-v2
   sent --> uncertain: egress reports it reached no answer
 ```
 
+### Scripts
+
+An agent whose version declares `scripts` offers its model `run_script` too, whose description lists
+each of its tools as the Python function a script calls. A script the model writes is kept as a
+`script` event and is a run of the tool `run_script`, for the session's person, asked for once by its
+session step; `sandbox` is handed it only when it names the component its scripts run on.
+
+- **Each tool it calls** is asked of the route `script-calls`, by its place among the script's calls,
+  at most 200. The first time, a tool the agent offers, with a Grant for every endpoint it uses and a
+  JSON object as input, becomes a run of its own for the same person, with its own calls, approvals,
+  record and metering, exactly as a tool call of the model is. Any other is refused and recorded with
+  the person and the script's run, and the refusal kept in the script's row. Asked again, a place is
+  answered with what it saved: `going`, `wait`, `returned` or `failed`.
+- **A tool that waits for its approval** ends the script's attempt, which holds no process meanwhile.
+  `sandbox` first sends the component the script began with, kept once per project while an
+  unfinished script names it, so a later engine goes on with the same one. When the tool's run ends,
+  the script is queued again and runs from its first line, with the moment and the seed saved when it
+  was first handed out, and every earlier call answered from what it saved. A tool rejected or whose
+  approval expired ends the script the same way.
+- **A script that is no replay of its earlier attempt** ends `diverged`: it asks for something else at
+  a place, skips one, or ends with fewer calls. One whose component is not to be had, or no longer
+  runs, ends failed with the output `engine_changed`.
+- **Once a script ended**, a run it started that is still queued fails, and one still running makes no
+  more calls. When its own attempt ended it, by failing for one, a run that waits fails too, and its
+  approval is cancelled.
+
+Every record entry of a script's run and of the runs it started names the script's SHA-256, and each
+function of the system it asked for and was refused is an `attempt.refused` entry with that function's
+name. The project's own process reports those names, so code that escaped could forge one or keep one
+back; the walls' report comes from outside it.
+
+A transaction that moves both a tool's run and its script holds the tool's run first, then the
+script's, then the session, then the script's component, and the record's chain last.
+
 ## Contracts
 
 Provides the [platform API](../../contracts/external/platform.openapi.json) (the token exchange
@@ -786,8 +824,9 @@ its step, its sequence and its endpoint, signed with `conductor`'s request key. 
 over its limits, a body over 64 KiB in bytes among them, or whose body is not its facts, and `404`
 for a malformed id, and reads up to 146 KiB, as the record does, apart from the API's body limit,
 so the longest body escaped its longest is read; a run's result is
-`succeeded`, `failed`, `waiting` or `diverged`, with its time in `sandbox`, and `waiting` with no
-step that waits answers `409`. Its component route takes a build's component as
+`succeeded`, `failed`, `waiting`, `diverged` or, for a script, `engine_changed`, with its time in
+`sandbox` and the functions of the system a script was refused, and `waiting` with no
+step that waits, or with no component kept for a script, answers `409`. Its component route takes a build's component as
 `application/wasm` only (`415` otherwise), up to 64 MiB (`413` past it), read apart from the API's
 body limit, answers `400` when its bytes cannot be read whole, as when the connection drops, and
 `409` once the version no longer builds; a build's result answers `409`

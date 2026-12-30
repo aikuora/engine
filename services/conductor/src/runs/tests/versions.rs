@@ -75,7 +75,7 @@ async fn a_run_whose_components_sha256_cannot_be_read_stays_queued_and_counts_no
         &platform.platform.deploys,
         &platform.platform,
     );
-    assert!(hand_out_work(stores, &project).await.is_err());
+    assert!(hand_out_work(stores, &project, None).await.is_err());
     let state: String = sqlx::query_scalar("SELECT state::text FROM run WHERE id = $1::uuid")
         .bind(asked["id"].as_str().unwrap())
         .fetch_one(admin)

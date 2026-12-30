@@ -1431,7 +1431,30 @@
           },
           {
             "type": "object",
-            "description": "A call of the tool call's run writes, and waits for this approval, shown in this tree,\nwhich the person who asked answers with one of its actions and its version; one for each\nsuch call.",
+            "description": "A script the model wrote with `run_script`, whole, once its answer is recorded, in place of a\ntool call.",
+            "required": [
+              "tool_call_id",
+              "text",
+              "type"
+            ],
+            "properties": {
+              "text": {
+                "type": "string"
+              },
+              "tool_call_id": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "script"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A call of the tool call's run, or of the script's, writes, and waits for this approval, shown in this tree,\nwhich the person who asked answers with one of its actions and its version; one for each\nsuch call.",
             "required": [
               "tool_call_id",
               "approval_id",
@@ -1497,6 +1520,44 @@
           },
           {
             "type": "object",
+            "description": "How a script ended, in place of a tool result: `succeeded` with what it returned and printed,\nor `failed` with its error, among them `rejected` and `expired` when the person who asked did\nnot approve a call of it, and `diverged`.",
+            "required": [
+              "tool_call_id",
+              "state",
+              "type"
+            ],
+            "properties": {
+              "error": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ToolFailure"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "output": {},
+              "state": {
+                "type": "string",
+                "enum": [
+                  "succeeded",
+                  "failed"
+                ]
+              },
+              "tool_call_id": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "script_ended"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "The turn ended, for this reason; `provider_failed` names the provider's code.",
             "required": [
               "reason",
@@ -1549,6 +1610,20 @@
             "state": "failed",
             "tool_call_id": "t1/a1/c1",
             "type": "tool_result"
+          },
+          {
+            "text": "len(list_notes())",
+            "tool_call_id": "t1/a1/c1",
+            "type": "script"
+          },
+          {
+            "output": {
+              "printed": "",
+              "value": 3
+            },
+            "state": "succeeded",
+            "tool_call_id": "t1/a1/c1",
+            "type": "script_ended"
           },
           {
             "code": "rate_limited",

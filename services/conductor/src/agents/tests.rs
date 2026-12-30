@@ -7,6 +7,7 @@
 
 mod attacks;
 mod leases;
+mod scripts;
 mod sessions;
 mod stream;
 mod trace;
@@ -258,6 +259,11 @@ pub struct Agents {
 }
 
 pub async fn agents_platform() -> Agents {
+    agents_platform_of(&agents()).await
+}
+
+/// `agents_platform` with the version `manifest` declares.
+pub async fn agents_platform_of(manifest: &Value) -> Agents {
     let models = FakeModels::default();
     let base = serve(models.clone()).await;
     let mut kept = None;
@@ -286,7 +292,7 @@ pub async fn agents_platform() -> Agents {
         .set(platformed.platform.requests.clone())
         .unwrap_or_default();
     let admin = platformed.admin(ADMIN).await;
-    platformed.deploy(&agents()).await;
+    platformed.deploy(manifest).await;
     assert_eq!(platformed.approve_newest(&admin).await.status, 200);
     for (name, kind) in [("anthropic", "anthropic"), ("openai", "openai")] {
         assert_eq!(platformed.enter_model(&admin, name, kind).await.status, 200);

@@ -5,6 +5,7 @@
 
 mod host;
 mod system;
+mod turns;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -16,17 +17,22 @@ use tokio::sync::OnceCell;
 use wasmtime::component::{Component, HasSelf, Linker};
 use wasmtime::{Engine, Store, Trap};
 
-use super::super::domain::{
-    ENGINE_CHANGED, Script as Work, ScriptEnded, ScriptLimits, ScriptRun, ScriptStop,
-};
-use super::super::ports::{PortError, ScriptCalls, ScriptRuntime, Signals};
+use super::super::domain::{Script as Work, ScriptEnded, ScriptLimits, ScriptRun, ScriptStop};
+use super::super::ports::{PortError, ScriptCalls, ScriptComponents, ScriptRuntime, Signals};
 use super::kept::Kept;
 use super::limits::Bounded;
 use host::{Script, ScriptHost, Tool, Waited};
 use system::System;
+use turns::Turns;
 
 /// What the file of a component's SHA-256 adds to the component's own name.
 const SHA256_SUFFIX: &str = ".sha256";
+/// The most bytes a script hands this process in one call, over the largest text the component
+/// gives, so code that calls the host by itself takes no more of the memory outside its limit.
+const TAKEN_MAX_BYTES: usize = 1024 * 1024;
+/// How often a component is sent or read before the script ends for it, and the wait between.
+const TRIES: u32 = 3;
+const TRY_AGAIN: Duration = Duration::from_secs(1);
 
 /// The component of `sandbox`'s image that runs scripts: its file and its SHA-256.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,27 +60,39 @@ impl ScriptComponent {
     }
 }
 
-pub struct PythonRuntime {
+/// Where a project's compiled components of scripts are kept: the image's, and apart from it the one
+/// a script of an earlier build of the engine goes on with, so neither replaces the other.
+pub struct KeptScripts {
+    pub current: Kept,
+    pub earlier: Kept,
+}
+
+pub struct PythonRuntime<S> {
     engine: Engine,
     component: ScriptComponent,
-    kept: Kept,
+    kept: KeptScripts,
+    source: S,
     limits: ScriptLimits,
+    turns: Turns,
     loaded: OnceCell<Component>,
 }
 
-impl PythonRuntime {
+impl<S: ScriptComponents> PythonRuntime<S> {
     /// The runtime of a project's scripts on `component`, compiled once and kept in `kept`, each
-    /// attempt within `limits`.
+    /// attempt within `limits`; `source` keeps it for a script that waits, and gives back the one a
+    /// script of another build began with.
     pub fn new(
         component: ScriptComponent,
-        kept: Kept,
+        (kept, source): (KeptScripts, S),
         limits: ScriptLimits,
     ) -> Result<Self, wasmtime::Error> {
         Ok(Self {
             engine: super::engine::ticking()?,
             component,
             kept,
+            source,
             limits,
+            turns: Turns::here(),
             loaded: OnceCell::new(),
         })
     }
@@ -83,13 +101,76 @@ impl PythonRuntime {
     /// thread while the runs beside it go on.
     async fn loaded(&self) -> Result<Component, PortError> {
         let loading = || async {
-            let (engine, kept) = (self.engine.clone(), self.kept.clone());
+            let (engine, kept) = (self.engine.clone(), self.kept.current.clone());
             let component = self.component.clone();
             tokio::task::spawn_blocking(move || load(&engine, &kept, &component))
                 .await
                 .map_err(|_| not_loaded())?
         };
         self.loaded.get_or_try_init(loading).await.cloned()
+    }
+
+    /// The component of `sha256` an earlier build of the engine ran `run_id` on, from its kept file
+    /// or, once its bytes have that SHA-256, as `conductor` keeps it; `None` when none is kept, or
+    /// this engine cannot run it.
+    async fn earlier(&self, run_id: &str, sha256: &str) -> Result<Option<Component>, PortError> {
+        let (engine, kept) = (self.engine.clone(), self.kept.earlier.clone());
+        if let Some(found) = kept.find(&engine, sha256) {
+            return Ok(Some(found));
+        }
+        let Some(bytes) = tried(|| self.source.kept(run_id)).await? else {
+            return Ok(None);
+        };
+        if crate::digest::sha256(&bytes) != sha256 {
+            return Ok(None);
+        }
+        let sha256 = sha256.to_owned();
+        tokio::task::spawn_blocking(move || kept.compile(&engine, &sha256, &bytes).ok())
+            .await
+            .map_err(|_| not_loaded())
+    }
+
+    /// The component `work` runs on, with a linker of what it may reach: the image's, or the one of
+    /// an earlier build; `None` when that is not to be had, or asks for what this engine lacks.
+    async fn ready<C: ScriptCalls>(
+        &self,
+        work: &Work,
+    ) -> Result<Option<(Component, Linker<ScriptHost<C>>)>, PortError> {
+        let earlier = work.component_sha256 != self.component.sha256;
+        let component = if earlier {
+            let found = self.earlier(&work.run_id, &work.component_sha256).await?;
+            let Some(component) = found else {
+                return Ok(None);
+            };
+            component
+        } else {
+            self.loaded().await?
+        };
+        let mut linker = Linker::new(&self.engine);
+        let ready =
+            host::add_to_linker::<_, HasSelf<_>>(&mut linker, |host: &mut ScriptHost<C>| host)
+                .and_then(|()| system::link(&self.engine, &mut linker, &component));
+        if earlier {
+            let runs = ready.is_ok()
+                && linker
+                    .instantiate_pre(&component)
+                    .is_ok_and(|script| host::ScriptPre::new(script).is_ok());
+            return Ok(runs.then_some((component, linker)));
+        }
+        ready.map_err(|_| not_loaded())?;
+        Ok(Some((component, linker)))
+    }
+
+    /// Has the image's component kept for the script `work`, which waits, unless `conductor` keeps
+    /// it already.
+    async fn keep(&self, work: &Work) -> Result<(), PortError> {
+        if work.component_kept {
+            return Ok(());
+        }
+        let bytes = tokio::fs::read(&self.component.path)
+            .await
+            .map_err(|_| not_loaded())?;
+        tried(|| self.source.keep(&work.run_id, bytes.clone())).await
     }
 
     /// A fresh store for one attempt at `work`, within this runtime's limits from now.
@@ -107,6 +188,7 @@ impl PythonRuntime {
             memory: Bounded::new(self.limits.memory_bytes),
             limits: self.limits,
             waited: Arc::clone(&clock.waited),
+            place: self.turns.place(),
             made: 0,
             printed: String::new(),
             printed_bytes: 0,
@@ -115,13 +197,39 @@ impl PythonRuntime {
         };
         let mut store = Store::new(&self.engine, host);
         store.limiter(|host| &mut host.memory);
+        store.set_hostcall_fuel(TAKEN_MAX_BYTES);
         let (clock, limit) = (
             clock.clone(),
             Duration::from_millis(self.limits.time_millis),
         );
-        super::engine::cut(&mut store, move || clock.spent() < limit);
+        let place = store.data().place.clone();
+        super::engine::cut(
+            &mut store,
+            move || clock.spent() < limit,
+            move || {
+                let place = place.clone();
+                async move {
+                    tokio::task::yield_now().await;
+                    place.take().await;
+                }
+            },
+        );
         store
     }
+}
+
+/// What `act` gives, tried again when `conductor` could not be asked for a moment.
+async fn tried<T, F>(act: impl Fn() -> F) -> Result<T, PortError>
+where
+    F: Future<Output = Result<T, PortError>>,
+{
+    for _ in 1..TRIES {
+        if let Ok(done) = act().await {
+            return Ok(done);
+        }
+        tokio::time::sleep(TRY_AGAIN).await;
+    }
+    act().await
 }
 
 /// `component` from its kept file, or from its own, once its bytes have its SHA-256.
@@ -162,7 +270,7 @@ impl OwnTime {
     }
 }
 
-impl ScriptRuntime for PythonRuntime {
+impl<S: ScriptComponents> ScriptRuntime for PythonRuntime<S> {
     fn component_sha256(&self) -> &str {
         &self.component.sha256
     }
@@ -173,19 +281,15 @@ impl ScriptRuntime for PythonRuntime {
         calls: C,
         signals: Signals,
     ) -> Result<ScriptRun, PortError> {
-        if work.component_sha256 != self.component.sha256 {
-            return Err(PortError(ENGINE_CHANGED.to_owned()));
-        }
         let asked = Instant::now();
-        let component = self.loaded().await?;
-        let mut linker = Linker::new(&self.engine);
-        host::add_to_linker::<_, HasSelf<_>>(&mut linker, |host: &mut ScriptHost<C>| host)
-            .and_then(|()| system::link(&self.engine, &mut linker, &component))
-            .map_err(|_| not_loaded())?;
+        let Some((component, linker)) = self.ready(work).await? else {
+            return Ok(engine_changed());
+        };
         let clock = OwnTime::starting();
         let mut store = self.store(work, (calls, signals), &clock);
         let tools: Vec<Tool> = work.tools.iter().map(tool).collect();
         let mut startup_micros = 0;
+        store.data().place.clone().take().await;
         let ran = match Script::instantiate_async(&mut store, &component, &linker).await {
             Ok(script) => {
                 startup_micros = micros(asked.elapsed());
@@ -195,13 +299,29 @@ impl ScriptRuntime for PythonRuntime {
         };
         let own_micros = micros(clock.spent());
         let host = store.into_data();
+        host.place.leave();
+        let ended = ended_as(ran, &host);
+        if ended == ScriptEnded::Stopped(ScriptStop::Waiting) {
+            self.keep(work).await?;
+        }
         Ok(ScriptRun {
-            ended: ended_as(ran, &host),
+            ended,
             printed: host.printed,
             refused: host.refused,
             startup_micros,
             own_micros,
         })
+    }
+}
+
+/// The end of a script whose component is not to be had, before its first line.
+fn engine_changed() -> ScriptRun {
+    ScriptRun {
+        ended: ScriptEnded::Stopped(ScriptStop::EngineChanged),
+        printed: String::new(),
+        refused: Vec::new(),
+        startup_micros: 0,
+        own_micros: 0,
     }
 }
 

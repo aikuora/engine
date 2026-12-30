@@ -11,7 +11,9 @@ use super::super::domain::{
     Answer, Asked, AskedTool, Decision, Finished, Handed, Moment, Script, ScriptTool, ToolDecision,
     Tools, Work,
 };
-use super::super::ports::{CallRoute, ComponentSource, PortError, ScriptCalls, WorkSource};
+use super::super::ports::{
+    CallRoute, ComponentSource, NotAsked, PortError, ScriptCalls, ScriptComponents, WorkSource,
+};
 
 const HANDED_OUT: u16 = 200;
 const NOTHING_QUEUED: u16 = 204;
@@ -19,6 +21,8 @@ const NOTHING_QUEUED: u16 = 204;
 const UNREADABLE: &str = "conductor's decision could not be read";
 const DECIDED: u16 = 200;
 const ANSWERED: u16 = 200;
+const KEPT: u16 = 204;
+const NONE_KEPT: u16 = 404;
 
 #[derive(Clone)]
 pub struct ConductorWork {
@@ -80,16 +84,19 @@ impl WorkSource for ConductorWork {
             "/internal/v1/projects/{}/runs/{run_id}/result",
             self.project_id
         );
-        let result = protocol::RunResult {
-            outcome: finished.outcome.as_str().to_owned(),
-            output: finished.output,
-            startup_micros: finished.startup_micros,
-            run_micros: finished.run_micros,
-            refused: finished.refused,
-        };
-        crate::conductor::store(&self.client, &path, &result)
+        crate::conductor::store(&self.client, &path, &result_to_wire(finished))
             .await
             .map_err(PortError)
+    }
+}
+
+fn result_to_wire(finished: Finished) -> protocol::RunResult {
+    protocol::RunResult {
+        outcome: finished.outcome.as_str().to_owned(),
+        output: finished.output,
+        startup_micros: finished.startup_micros,
+        run_micros: finished.run_micros,
+        refused: finished.refused,
     }
 }
 
@@ -112,6 +119,7 @@ fn work_from_wire(work: protocol::Work) -> Result<Handed, PortError> {
             seed,
         },
         component_sha256: script.component_sha256,
+        component_kept: script.component_kept,
     }))
 }
 
@@ -161,6 +169,41 @@ impl ComponentSource for ConductorComponents {
             )));
         }
         Ok(answer.body)
+    }
+}
+
+impl ConductorComponents {
+    fn script_path(&self, run_id: &str) -> String {
+        format!(
+            "/internal/v1/projects/{}/runs/{run_id}/script-component",
+            self.project_id
+        )
+    }
+}
+
+impl ScriptComponents for ConductorComponents {
+    async fn kept(&self, run_id: &str) -> Result<Option<Vec<u8>>, PortError> {
+        let answer = crate::conductor::read(&self.client, &self.script_path(run_id))
+            .await
+            .map_err(PortError)?;
+        match answer.status {
+            ANSWERED => Ok(Some(answer.body)),
+            NONE_KEPT => Ok(None),
+            other => Err(unavailable(&format!("conductor answered {other}"))),
+        }
+    }
+
+    async fn keep(&self, run_id: &str, component: Vec<u8>) -> Result<(), PortError> {
+        let path = self.script_path(run_id);
+        let sent = self
+            .client
+            .put(&path, protocol::COMPONENT_MEDIA_TYPE, component)
+            .await
+            .map_err(|error| unavailable(&error))?;
+        if sent.status == KEPT {
+            return Ok(());
+        }
+        Err(unavailable(&format!("conductor answered {}", sent.status)))
     }
 }
 
@@ -214,7 +257,7 @@ impl ConductorScriptCalls {
 }
 
 impl ScriptCalls for ConductorScriptCalls {
-    async fn ask(&self, run_id: &str, asked: &AskedTool) -> Result<ToolDecision, String> {
+    async fn ask(&self, run_id: &str, asked: &AskedTool) -> Result<ToolDecision, NotAsked> {
         let path = format!(
             "/internal/v1/projects/{}/runs/{run_id}/script-calls",
             self.0.project_id
@@ -224,15 +267,29 @@ impl ScriptCalls for ConductorScriptCalls {
             tool: asked.tool.clone(),
             input: asked.input.clone(),
         };
-        let decided: protocol::ToolDecision = self.0.decided(&path, &body).await?;
+        let answer = self.0.client.post_json(&path, &body).await;
+        let answer = answer.map_err(|_| NotAsked::Unreached)?;
+        if answer.status != DECIDED {
+            return Err(not_asked(answer.status));
+        }
+        let decided: protocol::ToolDecision = answer.json().map_err(|_| NotAsked::Refused)?;
         match (decided.decision.as_str(), decided.output) {
             ("going", None) => Ok(ToolDecision::Going),
             ("wait", None) => Ok(ToolDecision::Wait),
             ("diverged", None) => Ok(ToolDecision::Diverged),
             ("returned", Some(output)) => Ok(ToolDecision::Returned(output)),
             ("failed", Some(reason)) => Ok(ToolDecision::Failed(reason)),
-            _ => Err(UNREADABLE.to_owned()),
+            _ => Err(NotAsked::Refused),
         }
+    }
+}
+
+/// What an answer of `status`, which decides nothing, says: a request that is wrong stays so.
+fn not_asked(status: u16) -> NotAsked {
+    if (400..500).contains(&status) {
+        NotAsked::Refused
+    } else {
+        NotAsked::Unreached
     }
 }
 
@@ -241,6 +298,25 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn a_result_tells_conductor_what_a_script_asked_the_system_for() {
+        let mut finished = Finished::failed("stopped", 0);
+        finished.refused = vec!["wasi:sockets/tcp".to_owned()];
+        assert_eq!(result_to_wire(finished).refused, ["wasi:sockets/tcp"]);
+    }
+
+    #[test]
+    fn only_a_request_that_is_wrong_is_not_asked_again() {
+        for (status, told) in [
+            (400, NotAsked::Refused),
+            (409, NotAsked::Refused),
+            (500, NotAsked::Unreached),
+            (503, NotAsked::Unreached),
+        ] {
+            assert_eq!(not_asked(status), told, "{status}");
+        }
+    }
 
     fn script_work(seed: &str) -> protocol::Work {
         serde_json::from_value(json!({
@@ -253,6 +329,7 @@ mod tests {
                 "unix_seconds": 7,
                 "seed": seed,
                 "component_sha256": "9f2c",
+                "component_kept": true,
             },
         }))
         .unwrap()

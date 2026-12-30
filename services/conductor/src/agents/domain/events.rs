@@ -1,6 +1,6 @@
 //! A session's durable events, its content, each kept once with a gap-free sequence: a message,
-//! a whole answer, an attempt whose shown text is dropped, a tool call, its wait for approval with
-//! the interface tree the approval is shown in, its result, and the end of a turn with its reason.
+//! a whole answer, an attempt whose shown text is dropped, a tool call or a script, its wait for
+//! approval with the interface tree the approval is shown in, its result, and the end of a turn with its reason.
 
 use protocol::{ToolError, one_of};
 use serde::{Deserialize, Serialize};
@@ -116,6 +116,9 @@ impl From<&Failure> for ToolError {
     json!({"type": "message", "id": "7b1e3c5a-2d4f-4e6a-9b8c-0d1e2f3a4b5c", "text": "Hi."}),
     json!({"type": "tool_result", "tool_call_id": "t1/a1/c1", "state": "failed",
            "error": {"code": "no_grant", "parameters": {"tool": "add_note"}}}),
+    json!({"type": "script", "tool_call_id": "t1/a1/c1", "text": "len(list_notes())"}),
+    json!({"type": "script_ended", "tool_call_id": "t1/a1/c1", "state": "succeeded",
+           "output": {"value": 3, "printed": ""}}),
     json!({"type": "turn_ended", "reason": "provider_failed", "code": "rate_limited"})
 ))]
 pub enum Event {
@@ -135,7 +138,10 @@ pub enum Event {
         tool: String,
         input: Value,
     },
-    /// A call of the tool call's run writes, and waits for this approval, shown in this tree,
+    /// A script the model wrote with `run_script`, whole, once its answer is recorded, in place of a
+    /// tool call.
+    Script { tool_call_id: String, text: String },
+    /// A call of the tool call's run, or of the script's, writes, and waits for this approval, shown in this tree,
     /// which the person who asked answers with one of its actions and its version; one for each
     /// such call.
     ToolWaiting {
@@ -153,6 +159,18 @@ pub enum Event {
         output: Option<Value>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<Failure>,
+    },
+    /// How a script ended, in place of a tool result: `succeeded` with what it returned and printed,
+    /// or `failed` with its error, among them `rejected` and `expired` when the person who asked did
+    /// not approve a call of it, and `diverged`.
+    ScriptEnded {
+        tool_call_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<Failure>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        output: Option<Value>,
+        #[schema(schema_with = results)]
+        state: String,
     },
     /// The turn ended, for this reason; `provider_failed` names the provider's code.
     TurnEnded {
@@ -173,6 +191,8 @@ impl Event {
             Self::ToolCall { .. } => "tool_call",
             Self::ToolWaiting { .. } => "tool_waiting",
             Self::ToolResult { .. } => "tool_result",
+            Self::Script { .. } => "script",
+            Self::ScriptEnded { .. } => "script_ended",
             Self::TurnEnded { .. } => "turn_ended",
         }
     }

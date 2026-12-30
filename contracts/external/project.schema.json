@@ -150,6 +150,10 @@
           "type": "string",
           "pattern": "^[a-z][a-z0-9_]{0,63}$"
         },
+        "scripts": {
+          "description": "Whether its model may write Python scripts that call those tools; false when absent.",
+          "type": "boolean"
+        },
         "tools": {
           "description": "The names of the tools it offers, each declared with an input.",
           "type": "array",

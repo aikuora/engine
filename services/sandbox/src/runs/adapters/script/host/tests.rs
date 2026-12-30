@@ -1,21 +1,27 @@
 //! How a script waits for a tool whose run goes on.
 
 use std::future::{Future, ready};
+use std::sync::Mutex;
 
 use super::super::super::super::domain::{Moment, SCRIPT_LIMITS};
+use super::super::turns::Turns;
 use super::*;
 
-/// Tools whose runs never end.
+/// Tools that are always answered the same, and what was asked last.
 #[derive(Clone)]
-struct Never;
+struct Always {
+    answer: Result<ToolDecision, NotAsked>,
+    asked: Arc<Mutex<Option<AskedTool>>>,
+}
 
-impl ScriptCalls for Never {
+impl ScriptCalls for Always {
     fn ask(
         &self,
         _: &str,
-        _: &AskedTool,
-    ) -> impl Future<Output = Result<ToolDecision, String>> + Send {
-        ready(Ok(ToolDecision::Going))
+        asked: &AskedTool,
+    ) -> impl Future<Output = Result<ToolDecision, NotAsked>> + Send {
+        *self.asked.lock().unwrap() = Some(asked.clone());
+        ready(self.answer.clone())
     }
 }
 
@@ -51,10 +57,36 @@ async fn a_script_waiting_for_a_tool_asks_again_once_a_run_ends() {
     assert!(began.elapsed() < Duration::from_secs(1));
 }
 
-fn host() -> ScriptHost<Never> {
+#[tokio::test(start_paused = true)]
+async fn a_call_conductor_will_not_take_ends_the_script_at_once() {
+    let mut host = answering(Err(NotAsked::Refused));
+    let began = tokio::time::Instant::now();
+    let asked = host.call("get_order".to_owned(), "{}".to_owned()).await;
+    assert!(asked.is_err());
+    assert_eq!(host.stopped, Some(ScriptStop::Lost));
+    assert!(began.elapsed() < ASK_AGAIN);
+}
+
+#[tokio::test]
+async fn a_name_longer_than_any_tool_s_is_cut_before_it_is_asked_for() {
+    let mut host = answering(Ok(ToolDecision::Failed("no such tool".to_owned())));
+    let asked = host.call("\u{1}".repeat(900_000), "{}".to_owned()).await;
+    assert_eq!(asked.unwrap(), Err("no such tool".to_owned()));
+    let sent = host.calls.asked.lock().unwrap().take().unwrap();
+    assert_eq!(sent.tool, "\u{1}".repeat(TOOL_NAME_MAX_CHARS));
+}
+
+fn host() -> ScriptHost<Always> {
+    answering(Ok(ToolDecision::Going))
+}
+
+fn answering(answer: Result<ToolDecision, NotAsked>) -> ScriptHost<Always> {
     ScriptHost {
         run_id: "run".to_owned(),
-        calls: Never,
+        calls: Always {
+            answer,
+            asked: Arc::default(),
+        },
         signals: Signals::default(),
         system: System::at(Moment {
             unix_seconds: 0,
@@ -63,6 +95,7 @@ fn host() -> ScriptHost<Never> {
         memory: Bounded::new(0),
         limits: SCRIPT_LIMITS,
         waited: Waited::default(),
+        place: Turns::of(1).place(),
         made: 0,
         printed: String::new(),
         printed_bytes: 0,

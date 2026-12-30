@@ -1,7 +1,7 @@
 //! Runs in conductor's PostgreSQL, each query confined to its project; their steps are in `steps`.
 
 use sqlx::postgres::PgRow;
-use sqlx::{PgConnection, PgPool, Row};
+use sqlx::{PgPool, Row};
 
 use crate::database::{StoreError, Work};
 use crate::governance::ToolName;
@@ -12,7 +12,7 @@ use super::super::domain::{
     Work as RunWork,
 };
 use super::super::ports::{Finish, NewRun, NewStep, RunStore};
-use super::rows::{EndedRow, ended, handed_out, person, session, tool};
+use super::rows::{EndedRow, ended, handed_out, held, person, tool};
 use super::{sessions, steps};
 
 #[derive(Clone)]
@@ -24,24 +24,6 @@ impl PgRuns {
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
     }
-}
-
-/// The tool of each of `runs`, and the declared name of the endpoint each of `steps` calls, read in
-/// the caller's transaction confined to their project, each as `(id, name)`.
-pub async fn names_of(
-    connection: &mut PgConnection,
-    (runs, steps): (&[String], &[String]),
-) -> Result<(Vec<(String, String)>, Vec<(String, String)>), StoreError> {
-    let tools = sqlx::query_as("SELECT id::text, tool FROM run WHERE id = ANY($1::uuid[])")
-        .bind(runs)
-        .fetch_all(&mut *connection)
-        .await?;
-    let endpoints =
-        sqlx::query_as("SELECT id::text, endpoint FROM step WHERE id = ANY($1::uuid[])")
-            .bind(steps)
-            .fetch_all(connection)
-            .await?;
-    Ok((tools, endpoints))
 }
 
 pub(super) fn unknown(what: &str) -> StoreError {
@@ -69,6 +51,10 @@ impl PgRuns {
     ) -> Result<Option<PgRow>, StoreError> {
         let row = sqlx::query(
             "SELECT person_id::text AS person_id, tool, state, output,
+                    EXISTS (SELECT 1 FROM run script
+                            WHERE script.id = run.parent_run_id
+                              AND script.state NOT IN ('waiting', 'queued', 'running'))
+                        AS script_ended,
                     (SELECT approval_id::text FROM step
                      WHERE step.project_id = run.project_id AND step.run_id = run.id
                        AND step.state = 'waiting'
@@ -100,10 +86,13 @@ impl RunStore for PgRuns {
         run: NewRun<'_>,
     ) -> Result<RunId, StoreError> {
         let (session, step) = run.session.unzip();
+        let (parent, call) = run.parent.unzip();
         let id: String = sqlx::query_scalar(
             "INSERT INTO run
-                 (project_id, tool, input, state, session_id, session_step, version_id, person_id)
-             VALUES ($1::uuid, $2, $3::jsonb, 'queued', $4::uuid, $5, $6::uuid, $7::uuid)
+                 (project_id, tool, input, state, session_id, session_step, version_id, person_id,
+                  parent_run_id, parent_call)
+             VALUES ($1::uuid, $2, $3::jsonb, 'queued', $4::uuid, $5, $6::uuid, $7::uuid,
+                     $8::uuid, $9)
              RETURNING id::text",
         )
         .bind(project.as_str())
@@ -113,6 +102,8 @@ impl RunStore for PgRuns {
         .bind(step)
         .bind(run.version.map(VersionId::as_str))
         .bind(run.person.as_str())
+        .bind(parent.map(RunId::as_str))
+        .bind(call.map(|call| i32::try_from(call).unwrap_or(i32::MAX)))
         .fetch_one(work.connection())
         .await?;
         run_id(&id)
@@ -122,17 +113,20 @@ impl RunStore for PgRuns {
         &self,
         work: &mut Work,
         project: &ProjectId,
+        scripts: bool,
     ) -> Result<Option<(RunWork, Option<PersonId>)>, StoreError> {
         let row = sqlx::query(
             "UPDATE run SET state = 'running'
              WHERE (project_id, id) = (
                  SELECT project_id, id FROM run
                  WHERE project_id = $1::uuid AND state = 'queued'
+                   AND ($2 OR NOT EXISTS (SELECT 1 FROM script WHERE script.run_id = run.id))
                  ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED)
              RETURNING id::text AS id, tool, input::text AS input, version_id::text AS version_id,
                        person_id::text AS person_id",
         )
         .bind(project.as_str())
+        .bind(scripts)
         .fetch_optional(work.connection())
         .await?;
         row.map(|row| Ok((handed_out(&row)?, person(&row)?)))
@@ -141,21 +135,18 @@ impl RunStore for PgRuns {
 
     async fn hold_running(&self, work: &mut Work, run: &RunId) -> Result<Option<Held>, StoreError> {
         let row = sqlx::query(
-            "SELECT tool, person_id::text AS person_id, session_id::text AS session_id,
-                    session_step
-             FROM run WHERE id = $1::uuid AND state = 'running' FOR UPDATE",
+            "SELECT run.tool, run.person_id::text AS person_id, run.parent_call,
+                    COALESCE(run.session_id, script.session_id)::text AS session_id,
+                    COALESCE(run.session_step, script.session_step) AS session_step
+             FROM run LEFT JOIN run script ON script.id = run.parent_run_id
+             WHERE run.id = $1::uuid AND run.state = 'running'
+               AND (script.id IS NULL OR script.state IN ('waiting', 'queued', 'running'))
+             FOR UPDATE OF run",
         )
         .bind(run.as_str())
         .fetch_optional(work.connection())
         .await?;
-        row.map(|row| {
-            Ok(Held {
-                tool: tool(&row)?,
-                person: person(&row)?,
-                session: session(row.try_get("session_id")?, row.try_get("session_step")?)?,
-            })
-        })
-        .transpose()
+        row.as_ref().map(held).transpose()
     }
 
     async fn person_in(
@@ -213,9 +204,10 @@ impl RunStore for PgRuns {
         (output, run_micros): (&str, u64),
     ) -> Result<Option<Ended>, StoreError> {
         let row: Option<EndedRow> = sqlx::query_as(
-            "UPDATE run SET state = $4, output = $5, run_micros = run_micros + $6
+            "UPDATE run SET state = $4, ended_at = now(), output = $5, run_micros = run_micros + $6
              WHERE project_id = $1::uuid AND id = $2::uuid AND state = $3
-             RETURNING id::text, session_id::text, session_step, person_id::text",
+             RETURNING id::text, state, parent_run_id::text, session_id::text, session_step,
+                       person_id::text",
         )
         .bind(project.as_str())
         .bind(run.as_str())
@@ -236,10 +228,11 @@ impl RunStore for PgRuns {
     ) -> Result<Option<Ended>, StoreError> {
         let startup = i64::try_from(finish.startup_micros).unwrap_or(i64::MAX);
         let row: Option<EndedRow> = sqlx::query_as(
-            "UPDATE run SET state = $3, output = $4, startup_micros = $5,
+            "UPDATE run SET state = $3, ended_at = now(), output = $4, startup_micros = $5,
                  run_micros = run_micros + $6
              WHERE project_id = $1::uuid AND id = $2::uuid AND state = 'running'
-             RETURNING id::text, session_id::text, session_step, person_id::text",
+             RETURNING id::text, state, parent_run_id::text, session_id::text, session_step,
+                       person_id::text",
         )
         .bind(project.as_str())
         .bind(run.as_str())
@@ -349,7 +342,7 @@ impl RunStore for PgRuns {
         let Some(row) = self.row(project, run).await? else {
             return Ok(None);
         };
-        if state(&row)? == RunState::Running {
+        if state(&row)? == RunState::Running && !row.try_get::<bool, _>("script_ended")? {
             tool(&row).map(Some)
         } else {
             Ok(None)
@@ -378,9 +371,10 @@ impl RunStore for PgRuns {
     ) -> Result<Vec<Ended>, StoreError> {
         let tools: Vec<&str> = tools.iter().map(ToolName::as_str).collect();
         let rows: Vec<EndedRow> = sqlx::query_as(
-            "UPDATE run SET state = 'failed', output = $2
+            "UPDATE run SET state = 'failed', ended_at = now(), output = $2
              WHERE project_id = $1::uuid AND state IN ('waiting', 'queued') AND tool = ANY($3)
-             RETURNING id::text, session_id::text, session_step, person_id::text",
+             RETURNING id::text, state, parent_run_id::text, session_id::text, session_step,
+                       person_id::text",
         )
         .bind(project.as_str())
         .bind(reason)
