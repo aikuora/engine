@@ -13,7 +13,7 @@ Something is counted when `record` writes that it happened, in the same change. 
 | `executions` | Each tool that ran, and each call to another system | When the run starts for the first time, and when the call is recorded |
 | `compute` | The milliseconds that `sandbox` spent on each attempt of a run | When the attempt ends |
 
-A run that starts again counts its tool only once. Its compute is counted at each attempt, because it was used.
+A run that starts again counts its tool only once. A script is not counted, but each tool that it calls is. Its compute is counted at each attempt, because it was used.
 
 Tokens are counted by kind, as the provider reported them:
 
@@ -38,7 +38,7 @@ period includes its first moment and not its last, so two periods in a row count
 - A question for a model whose answer was lost counts no tokens.
 - Usage belongs to the person who asked.
 - Only the operator that made a project reads its usage.
-- A count is never changed or deleted.
+- A count is never changed or deleted. It is kept apart from the record, whose entries may be deleted after a year.
 
 ## Data
 

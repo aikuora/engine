@@ -58,7 +58,8 @@ An entry has a kind, a time and a number in its project. These are the main kind
 
 An entry names people by their id. A refused sign-in is the exception: that person has no id, so it keeps their provider and subject.
 
-The content of an entry, such as the body of a call, is kept apart. So it can be erased for privacy, and what happened stays written.
+The content of an entry, such as the body of a call, is kept apart. So it can be erased for privacy, and what happened stays written. The database
+has a function for that, but nothing in conductor calls it yet.
 
 ## How entries are numbered
 

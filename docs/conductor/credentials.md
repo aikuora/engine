@@ -40,12 +40,14 @@ If `vault` refuses the key, nothing is kept.
 ## How a key is revoked
 
 1. A project admin revokes it, and signs in again first.
-2. From then on, no call that used it is recorded or sent.
-3. The runs that were waiting or queued for that connector fail.
+2. From then on, no new call uses it.
+3. If it was a connector's, the runs of its tools that were waiting or queued fail. If it was a model provider's, no run needs
+   to fail: the next question for that model is refused.
 4. `vault` deletes the key. If it cannot be reached, it is asked again each time someone looks at the revocation.
 
-The revocation is `pending` until `vault` deleted the key and every call that had left with it is done. Then it is
-`confirmed`.
+The revocation is `pending` until `vault` deleted the key and every call that was recorded with it is done. Then it is
+`confirmed`. The calls take 90 seconds at most, and the questions for a model 11 and a half minutes, as
+[record](record.md#how-long-an-answer-is-waited-for) explains.
 
 ## How a key is found when a call needs it
 

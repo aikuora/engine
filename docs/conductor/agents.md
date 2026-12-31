@@ -46,7 +46,7 @@ The turn always says why it ended:
 | `too_many_answers` | The model was asked 16 times without ending |
 | `too_many_tool_calls` | One answer chose more than 16 tools |
 | `turn_too_long` | 15 minutes passed, without counting the waits, or the turn was left halfway three times |
-| `output_limit` | The answer was longer than the model may write |
+| `output_limit` | The answer was longer than the model may write. It is not kept |
 | `key_missing`, `key_revoked` | The model provider has no live key |
 | `provider_failed` | The provider failed. The event says how |
 | `agent_gone` | The newest version no longer has that agent |
@@ -59,7 +59,10 @@ The turn always says why it ended:
 | The conversation is too long for the model | It asks once more, without the oldest half of the earlier turns |
 | conductor stopped while the model answered | It reads the answer from the record. It never asks twice for what was already answered |
 | The answer was lost | It asks again. If part of the text was shown, it says that it was dropped |
+| A new version of the project became the newest just then | It asks again, as that version says |
 | Anything else | The turn ends |
+
+In all, it asks 4 times at most for one answer.
 
 ## How several copies of conductor share the work
 

@@ -74,9 +74,9 @@ A no also cancels the lists that were not answered yet. What was approved in ano
 ## How a Grant is taken back
 
 1. An admin revokes the Grant. It needs no new sign-in, because stopping something should be fast.
-2. From then on, no call that it allowed is recorded or sent.
+2. From then on, no new call uses it.
 3. The runs of that tool that were waiting or queued fail, and their approvals are cancelled.
-4. The revocation is `pending` while a call that had already left may still be under way. Then it is `confirmed`.
+4. The revocation is `pending` while a call that was recorded before may still be under way. Then it is `confirmed`.
    That takes 90 seconds at most, even if a call never gets an answer.
 
 ## Rules that always hold

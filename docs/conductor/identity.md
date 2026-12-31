@@ -34,7 +34,10 @@ sequenceDiagram
 ```
 
 The ID token must be signed with RS256, come from the app's own provider, be made for that app and be current. One
-minute of difference between clocks is accepted. Every failure gets the same answer, so it teaches an attacker nothing.
+minute of difference between clocks is accepted. Every ID token that is refused gets the same answer, so
+it teaches an attacker nothing.
+
+A platform token never lasts longer than the ID token it was traded for.
 
 The app signs the person out by revoking any of their tokens. That stops every token they had until then, in every app.
 There is no token to renew one: the app trades a new ID token.
@@ -73,8 +76,10 @@ sequenceDiagram
 | How the sign-in ends | Where the browser goes |
 |---|---|
 | The person is an admin, or redeems an invitation | To the client, with the code |
-| The person is not an admin | To the client, with the reason. It is recorded, at most 5 times an hour for each person |
+| The person is not an admin | To the client, with the reason. It is recorded, at most 5 times an hour for each person, unless the sign-in was for an act |
 | No sign-in of this browser waits for that answer | Nowhere |
+
+A provider that `egress` trusts only for its public keys can identify an app's end users, but no admin signs in through it.
 
 In a team project, the admin signs in at the engine's team issuer. There conductor shows no secret: it proves who it is with a
 statement signed by the engine's own key. The ID token must then name this project among those the person governs.
@@ -122,7 +127,7 @@ API allows it.
 - A sign-in, a one-time code and an act are used once.
 - A person who is refused is not added to the project's people.
 - No token and no answer of a provider is kept.
-- An act's effect is done once or not at all.
+- Two requests to perform one act never both do it.
 
 ## Data
 

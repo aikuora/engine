@@ -13,7 +13,7 @@ runs does not execute anything. It keeps the queue, and `sandbox` runs the code.
 4. If the call reads, `sandbox` gets a signed request and sends it through `egress`.
 5. If it writes, it waits. The run stops there and uses nothing until the person answers.
 6. Once it is approved, the run is queued again and **starts from its first line**. The calls that it already made are answered from
-   what was saved, so nothing is sent twice.
+   what was saved, so nothing is sent twice. It has the same input, and acts for the same person without asking for their token.
 7. The tool ends, and its result goes to whoever asked.
 
 For example, a tool reads a list and then adds a note:
@@ -27,7 +27,7 @@ runs answers one of these for each call:
 
 | Answer | What it means |
 |---|---|
-| `send` | It may leave, with this signed request |
+| `send` | It may leave, with this signed request. The request names the step and not its values |
 | `replay` | It was already made. Here is its saved answer |
 | `wait` | A person must approve it, or an earlier one |
 | `refused` | It may not leave, and why |
@@ -96,7 +96,7 @@ run, for the same person. Each one needs its Grants and its approvals, as if the
 
 ### One tool with many inputs
 
-A script can use one tool with many inputs at once, with `together`. Each input becomes a run, and the script goes on when
+A script can use one tool with many inputs at once, with `together`. Each input that the tool accepts becomes a run, and the script goes on when
 all of them ended. If one fails, the others go on. The writes that wait are approved in
 [lists](governance.md#how-many-writes-are-approved-at-once).
 

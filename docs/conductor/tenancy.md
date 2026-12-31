@@ -109,7 +109,7 @@ that the project trusts in any other.
 | Who asks it | For what |
 |---|---|
 | `identity` | Which providers, apps and admins the project has, redeeming an invitation, and adding or removing an app |
-| `deploys` | Whether a deploy credential is valid, and how many admins the project has |
+| `deploys` | Whether a deploy credential is valid, and how many admins the project has or invited |
 | `governance` | How many admins the project has, before it can ask for two |
 | `agents` | Whether a project belongs to the operator who asks for a trace |
 | `metering` | Whether a project belongs to the operator who asks for its usage |
