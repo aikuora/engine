@@ -49,10 +49,10 @@ export async function aListSurvivesRestarts(run: Agents): Promise<void> {
   const left = notes.filter((_, at) => at + 1 !== TAKEN_OUT);
   let before = await moreLeft(run, 0, left.length);
   await run.stack.stop("egress");
+  // The write it was sending got its answer before it ended.
+  expect(await unanswered(run)).toBe(unansweredBefore);
   await run.stack.start("egress");
   before = await moreLeft(run, before, left.length);
-  // The write `egress` was sending got its answer.
-  await expect.poll(() => unanswered(run), { timeout: 30_000 }).toBe(unansweredBefore);
   await run.stack.stop("conductor");
   await run.stack.start("conductor");
   await run.api.upAgain(talk.id);
