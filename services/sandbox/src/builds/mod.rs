@@ -10,4 +10,7 @@ mod ports;
 pub use adapters::compiler::{COMPILE_LIMIT, NodeCompiler};
 pub use adapters::conductor::ConductorBuilds;
 pub use adapters::reader::ComponentReader;
+pub use adapters::wasmtime_component_keeper::WasmtimeComponentKeeper;
 pub use application::{Ports, build_next};
+#[cfg(test)]
+pub use ports::{ComponentKeeper, ManifestReader};

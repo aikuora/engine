@@ -10,6 +10,8 @@ use hmac::Mac as _;
 use sha2::{Digest as _, Sha256};
 
 use super::*;
+use crate::builds::WasmtimeComponentKeeper;
+use crate::builds::{ComponentKeeper as _, ComponentReader, ManifestReader as _};
 use crate::digest::sha256;
 
 const PROJECT: &str = "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01";
@@ -98,6 +100,14 @@ fn only_kept(project: &Project) -> String {
     let names = kept(project);
     assert_eq!(names.len(), 1, "{names:?}");
     names[0].clone()
+}
+
+/// The file kept for `project` beside the earlier `one`, by name: there are those two alone.
+fn kept_beside(project: &Project, one: &str) -> String {
+    let names = kept(project);
+    assert_eq!(names.len(), 2, "{names:?}");
+    let other = names.iter().find(|name| *name != one);
+    other.unwrap().clone()
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -211,8 +221,7 @@ async fn a_changed_project_component_gets_a_new_name_and_its_own_compile() {
     let first = only_kept(&project);
     std::fs::write(&project.component, super::component(TRAPS)).unwrap();
     assert_eq!(ran(&project, &key).await, TRAPPED);
-    let second = only_kept(&project);
-    assert_ne!(first, second);
+    let second = kept_beside(&project, &first);
     assert_eq!(
         first.split_once('-').unwrap().1,
         second.split_once('-').unwrap().1
@@ -228,16 +237,62 @@ async fn a_file_kept_for_the_projects_earlier_component_is_not_loaded_under_its_
     let earlier_file = std::fs::read(project.kept.join(&earlier)).unwrap();
     std::fs::write(&project.component, super::component(ANSWER)).unwrap();
     assert_eq!(ran(&project, &key).await, ANSWERED);
-    let name = only_kept(&project);
-    assert_ne!(name, earlier);
+    let name = kept_beside(&project, &earlier);
     std::fs::write(project.kept.join(&name), &earlier_file).unwrap();
     assert_eq!(ran(&project, &key).await, ANSWERED);
-    assert_eq!(kept(&project), [name.as_str()]);
+    assert_eq!(kept_beside(&project, &earlier), name);
     assert_ne!(
         std::fs::read(project.kept.join(&name)).unwrap(),
         earlier_file
     );
     assert!(tag_checks(&project, &name, &key));
+}
+
+/// Has a build of `project` keep its component under `key`, as one keeps it before the version
+/// runs; the file it left, by name.
+async fn built(project: &Project, key: &Key) -> String {
+    let component = std::fs::read(&project.component).unwrap();
+    let reader = ComponentReader::new().unwrap();
+    let read = reader.read_twice(component.clone()).await.unwrap();
+    let kept = Kept::new(project.kept.clone(), key.clone());
+    let keeper = WasmtimeComponentKeeper::new(kept);
+    keeper.keep(&component, read.compiled).await;
+    only_kept(project)
+}
+
+#[tokio::test]
+async fn what_a_build_kept_is_what_a_run_of_the_project_loads() {
+    let project = project("built", ANSWER);
+    let key = main_key(1).of_project(PROJECT);
+    let name = built(&project, &key).await;
+    assert!(tag_checks(&project, &name, &key));
+    let before = std::fs::metadata(project.kept.join(&name)).unwrap();
+    assert_eq!(ran(&project, &key).await, ANSWERED);
+    let after = std::fs::metadata(project.kept.join(&name)).unwrap();
+    // A run that compiled would have kept its own file in its place.
+    assert_eq!(before.modified().unwrap(), after.modified().unwrap());
+    assert_eq!(kept(&project), [name.as_str()]);
+    plant(&project, &name, &key, TRAPS);
+    assert_eq!(ran(&project, &key).await, TRAPPED);
+}
+
+#[tokio::test]
+async fn what_a_build_kept_is_not_loaded_once_changed_nor_by_another_project() {
+    let project = project("built-changed", ANSWER);
+    let main = main_key(1);
+    let key = main.of_project(PROJECT);
+    let name = built(&project, &key).await;
+    let path = project.kept.join(&name);
+    let mut changed = std::fs::read(&path).unwrap();
+    *changed.last_mut().unwrap() ^= 1;
+    std::fs::write(&path, &changed).unwrap();
+    assert_eq!(ran(&project, &key).await, ANSWERED);
+    let compiled = std::fs::read(&path).unwrap();
+    assert_ne!(compiled, changed);
+    let other = main.of_project(OTHER);
+    assert_eq!(ran(&project, &other).await, ANSWERED);
+    assert!(tag_checks(&project, &name, &other));
+    assert_ne!(std::fs::read(&path).unwrap(), compiled);
 }
 
 #[test]

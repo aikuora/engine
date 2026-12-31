@@ -10,6 +10,15 @@
 # picks every other host port. Compose reads every path from the first file's folder, the
 # repository's root.
 
+# How often each service is asked whether it is healthy: four times a second while it starts, so what
+# waits for it starts at once, and then every 30 seconds, since each question starts a program in
+# its container and costs a machine at rest. `start_interval` needs Docker Engine 25 or later.
+x-healthy: &healthy
+  interval: 30s
+  retries: 3
+  start_period: 60s
+  start_interval: 250ms
+
 services:
   # Its static clients are the platform's and the test app's, the test app's confidential; its two
   # users sign in with the password each Compose project gets, also through the password grant; it
@@ -24,9 +33,8 @@ services:
     ports:
       - "127.0.0.1:${AIKUORA_DEX_PORT:-}:5556"
     healthcheck:
+      <<: *healthy
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:5556/dex/.well-known/openid-configuration"]
-      interval: 1s
-      retries: 60
 
   # Makes every key of the installation into the project's folder, once: the service keys, the key
   # of platform tokens, the authority, each server's certificate and key, conductor's request keys
@@ -71,9 +79,8 @@ services:
       - "127.0.0.1:${AIKUORA_ISSUER_PORT:-}:8080"
       - "127.0.0.1::8081"
     healthcheck:
+      <<: *healthy
       test: ["CMD", "listening", "8080"]
-      interval: 1s
-      retries: 60
 
   # The test model provider: Anthropic's Messages API and OpenAI's Responses API, as rig reads them,
   # answering what a test scripts, or from the last message; it accepts any key. Only its control
@@ -89,9 +96,8 @@ services:
     ports:
       - "127.0.0.1::8081"
     healthcheck:
+      <<: *healthy
       test: ["CMD", "listening", "8081"]
-      interval: 1s
-      retries: 60
 
   conductor:
     environment:

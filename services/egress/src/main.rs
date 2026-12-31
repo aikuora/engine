@@ -16,7 +16,7 @@ mod testing;
 use std::sync::Arc;
 
 use axum::{Router, middleware};
-use link::{Authority, Identity, Link, TlsListener};
+use link::{Authority, Identity, Link, Stop, TlsListener};
 use tokio::net::TcpListener;
 
 use crate::api::{Caller, Outbound};
@@ -72,8 +72,12 @@ fn units(config: &Config) -> anyhow::Result<Units> {
     })
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<()> {
+    link::run(serve)
+}
+
+/// Serves both APIs over TLS until `stop`.
+async fn serve(stop: Stop) -> anyhow::Result<()> {
     let config = Config::read(&::config::environment())?;
     let identity = Identity::read(&config.tls.certificate, &config.tls.key)?;
     let units = units(&config)?;
@@ -93,6 +97,7 @@ async fn main() -> anyhow::Result<()> {
     let models = model_ports(&config, &units)?;
     let listener = TlsListener::new(TcpListener::bind(config.address).await?, &identity);
     let outbound = outbound_api(oidc, models, config.caller);
-    axum::serve(listener, call_api(ports).merge(outbound)).await?;
+    let apis = call_api(ports).merge(outbound);
+    stop.serve(listener, apis).await?;
     Ok(())
 }

@@ -10,7 +10,7 @@ checks, git hooks and workflows that judge every change, for the people and agen
 
 Install proto, the C toolchain with git (on a Mac, `xcode-select --install`; on Linux, also the
 headers of libseccomp, `libseccomp-dev` in Debian and Ubuntu), and Docker: the docker
-CLI with a running Docker engine and the Compose plugin, from any provider (Docker Desktop, OrbStack,
+CLI with a running Docker Engine, 25 or later, and the Compose plugin, from any provider (Docker Desktop, OrbStack,
 Colima). The repository installs everything else, Rust included, and its tasks use the current
 Docker context. Every command runs from the repository's root and works as written in a clean clone.
 
@@ -83,7 +83,8 @@ whose loopback address matches any port.
 
 A deploy's build keeps the component it compiled with its version, in `conductor`'s PostgreSQL,
 and each run loads the component of the version that was newest when its tool call was asked for,
-so a project's tools run once the deploy API says its version runs.
+so a project's tools run once the deploy API says its version runs. `sandbox` keeps that component
+compiled too, so the first run of a version loads it.
 
 Every model call of the local run reaches the test model provider, `egress` sending both kinds,
 `anthropic` and `openai`, to it over plain HTTP on the Compose network; with nothing scripted, it
@@ -124,6 +125,7 @@ moon run repo:format
 | Run the unit tests, the contract tests and the checks' fixture tests | `moon run repo:test` |
 | Check that the local run's cleanup removes only the images this repository built | `moon run local:test` |
 | Check that the Compose file for published images matches the repository's files and keeps the protections of `compose.yaml` | `moon run dev:test` |
+| Measure how long `aikuora dev` takes to open a project and to use a tool, on a machine doing nothing else | `node deploy/dev/times.ts <aikuora>` |
 | Check the scripts that build and publish a release, with no Docker | `moon run release:test` |
 | Write every generated contract from its unit's code | `moon run repo:contracts` |
 | Check the migrations' catalog, in containers | `moon run repo:catalog` |

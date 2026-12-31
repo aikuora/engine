@@ -18,7 +18,9 @@ struck from every line.
 
 `egress` listens on `AIKUORA_EGRESS_ADDRESS` (`0.0.0.0:8080` by default), over TLS 1.3 with `link`'s
 listener, with the certificate and key in the files `AIKUORA_EGRESS_TLS_CERT_FILE` and
-`AIKUORA_EGRESS_TLS_KEY_FILE`, read once at start. It reaches `conductor`'s internal listener at
+`AIKUORA_EGRESS_TLS_KEY_FILE`, read once at start. At a SIGTERM the calls under way get their answers within the limit
+[`link`](../../crates/link/README.md) sets, while whoever asked still waits: a model's answer that `conductor`
+no longer waits for is cut, and its call is marked uncertain, as after a crash. It reaches `conductor`'s internal listener at
 `AIKUORA_EGRESS_CONDUCTOR_URL` with the key of its pair with `conductor`, in the file
 `AIKUORA_EGRESS_CONDUCTOR_KEY_FILE`, and `vault` at `AIKUORA_EGRESS_VAULT_URL` with the service key in the
 file `AIKUORA_EGRESS_VAULT_KEY_FILE`, each as its bearer credential: both `https` URLs (`http` only on

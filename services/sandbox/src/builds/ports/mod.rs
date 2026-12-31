@@ -1,9 +1,13 @@
-//! What a build needs: where builds come from, the compiler, and the reader of a component's
-//! manifest.
+//! What a build needs: where builds come from, the compiler, the reader of a component's manifest,
+//! and the keeper of what that reader compiled.
+
+mod component_keeper;
 
 use std::future::Future;
 
 use super::domain::{Build, Outcome};
+
+pub use component_keeper::ComponentKeeper;
 
 /// Why a port could not do its part.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -28,12 +32,24 @@ pub trait Compiler: Send + Sync {
     fn compile(&self, build: &Build) -> impl Future<Output = Result<Vec<u8>, String>> + Send;
 }
 
+/// A component's manifest read twice.
+#[derive(Debug)]
+pub struct Read<C> {
+    /// What the component was compiled into to be read.
+    pub compiled: C,
+    /// Each read's manifest, or why the component stopped.
+    pub answers: [Result<String, String>; 2],
+}
+
 /// Reads a component's manifest with nothing granted, within the build's limits.
 pub trait ManifestReader: Send + Sync {
-    /// Calls the component's `manifest` export twice, each time in a fresh store and instance; each
-    /// read gives the manifest or why the component stopped, and loading fails with a reason.
+    /// A component compiled.
+    type Compiled: Send;
+
+    /// Calls the component's `manifest` export twice, each time in a fresh store and instance;
+    /// loading fails with a reason.
     fn read_twice(
         &self,
         component: Vec<u8>,
-    ) -> impl Future<Output = Result<[Result<String, String>; 2], String>> + Send;
+    ) -> impl Future<Output = Result<Read<Self::Compiled>, String>> + Send;
 }

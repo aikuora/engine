@@ -2,7 +2,8 @@
 
 The HTTP client a unit uses to call another unit of Aikuora Engine, `egress` a connector's external system, an
 OIDC provider or a model provider: each client reaches one base URL, which the operator configures
-for a unit, and nothing else; and the one TLS listener every server unit serves its API with. It
+for a unit, and nothing else; the one TLS listener every server unit serves its API with; and how
+a program that serves ends when it is told to stop. It
 serves flow 1, the governed write, flow 2, deploying a project, and flow 3, where `egress` reaches
 a project's OIDC providers.
 
@@ -18,6 +19,7 @@ flowchart LR
   unit -- "a path and a body" --> link
   link -- "HTTP with JSON, or a form; to a unit over TLS 1.3, trusting only the authority" --> base
   listener -- "finished connections only" --> server
+  signal["SIGTERM"] -- "run: no new request, and at most 1.5 s for those under way" --> server
 ```
 
 **link** owns nothing. `Link::new` takes the base URL and refuses anything but `http` or `https`.
@@ -49,6 +51,14 @@ connection's handshake in a task of its own, dropped once `HANDSHAKE_LIMIT` (10 
 so a client that stalls its handshake holds up no other connection: axum gets only the
 connections whose handshake finished. `deny.toml` lets no crate but `link` use tokio-rustls
 directly, apart from the HTTP crates that wrap it.
+With its `stop` feature, which every unit but `sandbox` turns on, and the programs of the local run
+too, `link` ends a program at the SIGTERM that a container's stop or a new version sends. `run` runs
+the program and hands it its `Stop`; `Stop::serve` serves a router until then. At the signal it
+takes no new connection and closes those with no request under way. An event stream
+(`text/event-stream`) ends, and its client opens it again from the last event it read. Any other
+request under way gets its answer. The program ends as soon as none is left, and after
+`UNDER_WAY_LIMIT` (1.5 seconds) at the latest, which cuts what is still under way. One that serves
+nothing yet, such as while it waits for its database, ends at once.
 `Link::url` refuses any path that leads outside the base: another host or scheme, `//`, a `..`
 in any spelling that climbs out of the base's path, or a path outside it. Under a base with no
 path, such as `http://notes:8080`, every path of that host is below it, so `link` does not limit
@@ -74,7 +84,8 @@ is re-exported so a caller builds headers as `link` sends them.
 Interface: `Link`, `Outgoing`, `Basic`, `Answer`, `ClientError`, `Url`, `HeaderMap`, `USER_AGENT`,
 `StreamRequest`, `StreamLimits`, `Streamed`, `on_loopback`; with `tls`, `Authority`,
 `Link::internal` and `Link::internal_at`; with `carry`, `Carrier`; with `serve`, `Identity`,
-`TlsListener`, `ServeError` and `HANDSHAKE_LIMIT`.
+`TlsListener`, `ServeError` and `HANDSHAKE_LIMIT`; with `stop`, `run`, `Stop` and
+`UNDER_WAY_LIMIT`.
 `deny.toml` names the few crates that may wrap an HTTP client, `link` among them.
 
 ## Contracts
@@ -98,4 +109,23 @@ sequenceDiagram
   L->>B: the request, with no redirect or proxy
   B-->>L: the answer
   L-->>U: status and body, or TooLarge over the limit, and streamed each piece, or TooLarge, TooSlow or Silent
+```
+
+```mermaid
+sequenceDiagram
+  participant S as whoever stops it
+  participant R as run
+  participant P as Stop::serve
+  participant C as a client
+  S->>R: SIGTERM
+  R->>P: told
+  P->>P: takes no new connection
+  P-->>C: the end of each event stream
+  alt every request under way ends within 1.5 s
+    P-->>C: their answers
+    P-->>R: served
+  else
+    R->>R: cuts them
+  end
+  R-->>S: the program ends
 ```

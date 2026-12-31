@@ -21,7 +21,7 @@
 // left the stack. With AIKUORA_E2E_MEASURE=1 it also measures the time added per tool call and the
 // queue's wait (`latency.ts`), alone and beside another project's scripts at their limits
 // (`beside.ts`), and an event's arrival on an open stream, an exchange, 50 writes at
-// once, a component compiled again and the stack's start (`measure.ts`), written to
+// once, runs of two versions in turn and the stack's start (`measure.ts`), written to
 // target/e2e/flows. `moon run repo:e2e` runs it; it needs Docker.
 import { createHash, randomBytes } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -67,7 +67,7 @@ import { CLIENT, CLIENTS, Governor, signedIn } from "./governance.ts";
 import type { At, Made } from "./governance.ts";
 import { measured } from "./latency.ts";
 import { aListSurvivesRestarts } from "./lists.ts";
-import { arrivals, exchanges, recompiles, writes } from "./measure.ts";
+import { alternates, arrivals, exchanges, writes } from "./measure.ts";
 import { TestModel } from "./model.ts";
 import { waitsWithItsTree } from "./notes.ts";
 import { dex, teamIssuer } from "./providers.ts";
@@ -87,6 +87,7 @@ import {
   stackKeys,
 } from "./search.ts";
 import type { Places, Sought } from "./search.ts";
+import { aSlowWriteIsNeverSentAgain } from "./slow.ts";
 import { client } from "./sessions.ts";
 import { ROOT, Stack } from "./stack.ts";
 import { Talk } from "./talk.ts";
@@ -992,6 +993,13 @@ describe("flows", () => {
   );
 
   step(
+    "the end user's write whose answer comes after a program stopped is never sent again",
+    async (on) => {
+      await aSlowWriteIsNeverSentAgain(talking(on).agents, talking(on).talk);
+    },
+  );
+
+  step(
     "the end user's client reconnecting mid-answer gets every durable event once",
     async (on) => {
       await agents.reconnected(talking(on).agents, talking(on).talk);
@@ -1056,20 +1064,20 @@ describe("flows", () => {
   );
 
   measure(
-    "measures an event's arrival on an open stream, an exchange, 50 writes at once, a component compiled again and a local start",
+    "measures an event's arrival on an open stream, an exchange, 50 writes at once, runs of two versions in turn and a local start",
     async (on) => {
       const { agents: run } = talking(on);
       const arrived = await arrivals(run, need(on.feed.second, "resumed stream"));
       const exchange = await exchanges(need(on.app, "test app"));
       const approved = await writes(run);
       const credential = need(on.unnamed, "deploy credential naming no one");
-      const recompiled = await recompiles(run, async () => {
+      const alternated = await alternates(run, async () => {
         const at = { platform: on.platform, project: project(on), credential };
         const newer = await deployed(at, reworded());
         expect(newer).toMatchObject({ state: "active", changes: [] });
       });
       const { upMs } = on.started;
-      await written("measured.json", { arrived, exchange, writes: approved, recompiled, upMs });
+      await written("measured.json", { arrived, exchange, writes: approved, alternated, upMs });
     },
   );
 
@@ -1205,4 +1213,11 @@ describe("flows", () => {
       expect(found(apart, await personalOf(on))).toEqual([]);
     },
   );
+
+  // Last, since nothing is started again.
+  step("every program ends by itself when it is told to stop", async (on) => {
+    for (const program of ["sandbox", "egress", "conductor", "vault", "model", "issuer"]) {
+      await on.stack.stop(program);
+    }
+  });
 });

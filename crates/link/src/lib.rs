@@ -24,6 +24,8 @@ mod carry;
 mod internal;
 #[cfg(feature = "serve")]
 mod serve;
+#[cfg(feature = "stop")]
+mod stop;
 mod stream;
 #[cfg(test)]
 mod tests;
@@ -37,6 +39,8 @@ pub use carry::Carrier;
 pub use internal::Authority;
 #[cfg(feature = "serve")]
 pub use serve::{HANDSHAKE_LIMIT, Identity, ServeError, TlsListener};
+#[cfg(feature = "stop")]
+pub use stop::{Stop, UNDER_WAY_LIMIT, run};
 pub use stream::{StreamLimits, StreamRequest, Streamed};
 
 /// The largest answer read unless the client says otherwise.

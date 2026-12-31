@@ -24,6 +24,7 @@ mod project;
 mod runs;
 mod supervisor;
 mod walls;
+mod wasm;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -33,7 +34,7 @@ use link::{Authority, Link};
 use crate::config::{Config, Supervising};
 use crate::keys::{ConductorRoot, Key, ProjectKeys};
 use crate::project::{Builds, IDLE_LIMIT, Runs};
-use builds::{ComponentReader, ConductorBuilds, NodeCompiler};
+use builds::{ComponentReader, ConductorBuilds, NodeCompiler, WasmtimeComponentKeeper};
 use runs::{
     ComponentRuntime, ConductorCalls, ConductorComponents, ConductorScriptCalls, ConductorWork,
     EgressGate, Exits, Kept, KeptScripts, PythonRuntime, RUN_LIMITS, Running, SCRIPT_LIMITS,
@@ -54,7 +55,8 @@ type ProjectRuns = Running<
     >,
 >;
 /// A project's builds.
-type ProjectBuilds = builds::Ports<ConductorBuilds, NodeCompiler, ComponentReader>;
+type ProjectBuilds =
+    builds::Ports<ConductorBuilds, NodeCompiler, ComponentReader, WasmtimeComponentKeeper>;
 
 impl Runs for ProjectRuns {
     async fn take_admitted(&mut self) -> bool {
@@ -168,27 +170,25 @@ async fn supervise(config: &Config, supervising: Supervising) -> anyhow::Result<
     }
 }
 
-/// The runs of `project`, which is a checked id, its compiled components kept under `key`, asking
+/// The runs of `project`, which is a checked id, its compiled components in `kept`, asking
 /// `conductor` and `egress` through `units`.
 fn project_runs(
     config: &Config,
     project: &str,
-    key: Key,
+    kept: Kept,
     units: &Units,
 ) -> anyhow::Result<ProjectRuns> {
-    let folder = config.compiled.join(project);
     let scripts = PythonRuntime::new(
         ScriptComponent::at(&config.script)?,
         (
             KeptScripts {
-                current: Kept::new(folder.join("scripts"), key.clone()),
-                earlier: Kept::new(folder.join("scripts/earlier"), key.clone()),
+                current: kept.inside("scripts"),
+                earlier: kept.inside("scripts/earlier"),
             },
             ConductorComponents::new(units.conductor.clone(), project),
         ),
         SCRIPT_LIMITS,
     )?;
-    let kept = Kept::new(folder, key);
     let components = ConductorComponents::new(units.conductor.clone(), project);
     let ports = runs::Ports {
         work: ConductorWork::new(units.conductor.clone(), project),
@@ -203,8 +203,14 @@ fn project_runs(
     Ok(Running::new(ports, config.parallelism))
 }
 
-/// The builds of `project`, which is a checked id, asked of `conductor` through `client`.
-fn project_builds(config: Config, project: &str, client: Link) -> anyhow::Result<ProjectBuilds> {
+/// The builds of `project`, which is a checked id, asked of `conductor` through `client`; what they
+/// compile stays in `kept`, for its runs.
+fn project_builds(
+    config: Config,
+    project: &str,
+    kept: Kept,
+    client: Link,
+) -> anyhow::Result<ProjectBuilds> {
     Ok(builds::Ports {
         builds: ConductorBuilds::new(client, project),
         compiler: NodeCompiler {
@@ -215,6 +221,7 @@ fn project_builds(config: Config, project: &str, client: Link) -> anyhow::Result
             limit: builds::COMPILE_LIMIT,
         },
         reader: ComponentReader::new()?,
+        keeper: WasmtimeComponentKeeper::new(kept),
     })
 }
 
@@ -231,8 +238,9 @@ async fn work(config: Config, project: &str) -> anyhow::Result<()> {
     let poll = config.poll;
     let bearer = keys.conductor.bearer();
     let units = Units::new(&config, &bearer)?;
-    let runs = project_runs(&config, &project, keys.kept, &units)?;
-    let builds = project_builds(config, &project, units.conductor)?;
+    let kept = Kept::new(config.compiled.join(&project), keys.kept);
+    let runs = project_runs(&config, &project, kept.clone(), &units)?;
+    let builds = project_builds(config, &project, kept, units.conductor)?;
     project::serve(runs, &builds, poll, IDLE_LIMIT).await;
     Ok(())
 }

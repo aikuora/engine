@@ -14,6 +14,7 @@ mod unscripted;
 use std::io;
 use std::sync::Arc;
 
+use link::Stop;
 use tokio::net::TcpListener;
 
 pub use script::{Models, Received, Script};
@@ -28,7 +29,8 @@ pub struct Running {
     pub models: Arc<Models>,
 }
 
-/// Serves the provider on `provider` and the control interface on `control`, until either fails.
+/// Serves the provider on `provider` and the control interface on `control`, until either fails
+/// or `stop`.
 ///
 /// # Errors
 ///
@@ -37,11 +39,13 @@ pub async fn serve(
     provider: TcpListener,
     control: TcpListener,
     models: Arc<Models>,
+    stop: Stop,
 ) -> io::Result<()> {
-    let answering = tokio::spawn(provider::serve(provider, Arc::clone(&models)));
-    let served = axum::serve(control, control::router(models)).await;
-    answering.abort();
-    served
+    tokio::try_join!(
+        provider::serve(provider, Arc::clone(&models), stop.clone()),
+        stop.serve(control, control::router(models)),
+    )?;
+    Ok(())
 }
 
 /// Starts the provider on two free ports of the loopback, for a test in the same process.
@@ -58,6 +62,6 @@ pub async fn start() -> io::Result<Running> {
         control: format!("http://{}", control.local_addr()?),
         models: Arc::clone(&models),
     };
-    tokio::spawn(serve(provider, control, models));
+    tokio::spawn(serve(provider, control, models, Stop::never()));
     Ok(running)
 }

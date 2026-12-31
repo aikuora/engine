@@ -30,6 +30,7 @@ interface Service {
   cap_drop?: string[];
   security_opt?: string[];
   environment?: Record<string, string | null>;
+  healthcheck?: { interval?: string; start_interval?: string; start_period?: string };
 }
 
 interface Composed {
@@ -67,10 +68,11 @@ const settings = {
   ),
 };
 
-/** The Compose file as Compose reads it, from a folder that holds nothing else. */
-function composed(file: string, more: Record<string, string> = {}): Composed {
+/** The Compose files over one another as Compose reads them, from a folder that holds nothing else. */
+function composed(files: string | string[], more: Record<string, string> = {}): Composed {
   const { PATH = "", HOME = "" } = process.env;
-  const args = ["compose", "-p", "test", "-f", join(ROOT, file), "--profile", "*"];
+  const read = [files].flat().flatMap((file) => ["-f", join(ROOT, file)]);
+  const args = ["compose", "-p", "test", ...read, "--profile", "*"];
   const text = execFileSync("docker", [...args, "config", "--format", "json"], {
     cwd: empty,
     env: { PATH, HOME, ...settings, ...more },
@@ -81,6 +83,7 @@ function composed(file: string, more: Record<string, string> = {}): Composed {
 
 const dev = composed("deploy/dev/compose.yaml");
 const root = composed("compose.yaml");
+const local = composed(["compose.yaml", "deploy/local/compose.yaml"]);
 
 function service(of: Composed, name: string): Service {
   const found = of.services[name];
@@ -110,6 +113,16 @@ test("each copy is mounted where the root compose.yaml mounts its file", () => {
       return { source: copy ?? source, target };
     });
     assert.deepEqual(mounts(service(dev, name).configs), mounts(expected), name);
+  }
+});
+
+test("each health check asks often only while its service starts", () => {
+  for (const composed of [root, dev, local]) {
+    for (const [name, { healthcheck: asked }] of Object.entries(composed.services)) {
+      if (asked === undefined) continue;
+      const { interval, start_interval: starting, start_period: starts } = asked;
+      assert.deepEqual([interval, starting, starts], ["30s", "250ms", "1m0s"], name);
+    }
   }
 });
 

@@ -1,6 +1,7 @@
 // Many writes a person approves with one answer, end to end: a script asks for them together, its end
 // user reads them all in one list and takes one out, and each of the others reaches the notes API once.
-// The engine stops twice meanwhile: while the list waits, and while its writes leave.
+// The engine stops while the list waits, and `egress`, `conductor` and `sandbox` one after another while
+// its writes leave: the first two as a new version stops them, and `sandbox` as a crash would.
 import { expect } from "vite-plus/test";
 
 import { AGENT, choose, whole } from "./agents.ts";
@@ -41,14 +42,24 @@ export async function aListSurvivesRestarts(run: Agents): Promise<void> {
   expect(await sent(run)).toEqual([]);
   const answer = (out?: string[]) =>
     run.api.answer(approval_id, tree.version, approveNode(tree) ?? "", out);
+  const unansweredBefore = await unanswered(run);
   // What an app that shows no list sends.
   expect((await answer()).status).toBe(409);
   expect((await answer([`write-${TAKEN_OUT}`])).status).toBe(200);
-  await expect.poll(async () => (await sent(run)).length, { timeout: 60_000 }).toBeGreaterThan(1);
+  const left = notes.filter((_, at) => at + 1 !== TAKEN_OUT);
+  let before = await moreLeft(run, 0, left.length);
+  await run.stack.stop("egress");
+  // The write it was sending got its answer before it ended.
+  expect(await unanswered(run)).toBe(unansweredBefore);
+  await run.stack.start("egress");
+  before = await moreLeft(run, before, left.length);
+  await run.stack.stop("conductor");
+  await run.stack.start("conductor");
+  await run.api.upAgain(talk.id);
+  await moreLeft(run, before, left.length);
   await run.stack.kill("sandbox");
   await run.stack.start("sandbox");
   await talk.until(ended);
-  const left = notes.filter((_, at) => at + 1 !== TAKEN_OUT);
   const states = statesOf(talk.one(turn, "script_ended"));
   // The write under way when the engine was killed may have been sent with no answer known.
   const unknown = states.flatMap((state, at) => (state === "uncertain" ? [at] : []));
@@ -87,6 +98,20 @@ function statesOf(ended: { output?: unknown }): string[] {
     typeof output === "object" && output !== null ? Reflect.get(output, "value") : undefined;
   if (!Array.isArray(value)) throw new Error(`the script returned ${JSON.stringify(output)}`);
   return value.map(String);
+}
+
+/** How many calls of the project left, or may have, with no answer yet: one that lost its answer stays
+ * among them. */
+async function unanswered(run: Agents): Promise<string> {
+  const held = `SELECT count(*) FROM step WHERE project_id = '${run.api.project}' AND state IN ('sent', 'uncertain')`;
+  return run.stack.sql("postgres", held);
+}
+
+/** How many writes the notes API received, once they are more than `before`, or all `most`. */
+async function moreLeft(run: Agents, before: number, most: number): Promise<number> {
+  const count = async () => (await sent(run)).length;
+  await expect.poll(count, { timeout: 60_000 }).toBeGreaterThanOrEqual(Math.min(before + 1, most));
+  return count();
 }
 
 /** The writes of the list the notes API received, in the order they came. */

@@ -186,6 +186,10 @@ with the database that the migrations make.
 Each one refuses to start when a setting it needs is missing or invalid. Every name starts with
 `AIKUORA_CONDUCTOR_`.
 
+A SIGTERM tells `conductor serve` to stop. It ends its event streams, and each app opens its own again. The other requests under way
+have a short time to get their answers, which [`link`](../../crates/link/README.md) sets. An agent's turn that was left halfway
+[goes on later](../../docs/conductor/agents.md), and so does [a run](../../docs/conductor/runs.md#when-a-run-is-lost).
+
 **Where it listens and what it reaches**
 
 | Variable | What it holds |

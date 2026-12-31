@@ -4,11 +4,14 @@
 //! fails.
 
 use std::io;
+use std::pin::pin;
 use std::sync::Arc;
 
+use link::Stop;
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
+use tokio::task::JoinSet;
 
 use crate::dialect::{self, Dialect, Frame};
 use crate::script::{Answer, Models, Next, Received, Taken};
@@ -21,18 +24,33 @@ const MAX_HEAD: usize = 64 * 1024;
 const MAX_BODY: usize = 32 * 1024 * 1024;
 
 /// Answers every connection on `listener`, each in a task of its own; a connection that fails
-/// ends alone.
-pub async fn serve(listener: TcpListener, models: Arc<Models>) {
+/// ends alone. From `stop` on it takes no other, and ends once those under way got their answers.
+///
+/// # Errors
+///
+/// None: a connection that cannot be taken is left.
+pub async fn serve(listener: TcpListener, models: Arc<Models>, stop: Stop) -> io::Result<()> {
+    let mut answering = JoinSet::new();
+    let mut told = pin!(stop.told());
     loop {
-        let Ok((tcp, _)) = listener.accept().await else {
-            continue;
-        };
-        let models = Arc::clone(&models);
-        tokio::spawn(async move {
-            // A client that goes away ends its own connection, and nothing else.
-            let _ = answer(tcp, &models).await;
-        });
+        tokio::select! {
+            () = &mut told => break,
+            accepted = listener.accept() => {
+                let Ok((tcp, _)) = accepted else {
+                    continue;
+                };
+                let models = Arc::clone(&models);
+                answering.spawn(async move {
+                    // A client that goes away ends its own connection, and nothing else.
+                    let _ = answer(tcp, &models).await;
+                });
+            }
+            Some(_) = answering.join_next() => {}
+        }
     }
+    drop(listener);
+    while answering.join_next().await.is_some() {}
+    Ok(())
 }
 
 /// Reads one request from `stream`, records it for its model, and answers it as its script says.
@@ -266,9 +284,13 @@ fn malformed(what: &str) -> io::Error {
 
 #[cfg(test)]
 mod tests {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader, duplex};
+    use std::sync::Arc;
 
-    use super::{answer, read_request};
+    use link::{Link, Outgoing, Stop};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader, duplex};
+    use tokio::net::TcpListener;
+
+    use super::{answer, read_request, serve};
     use crate::script::{Models, Script};
 
     const CALL: &str = "POST /v1/messages HTTP/1.1\r\nHost: model\r\n\
@@ -337,5 +359,34 @@ X-Api-Key: k\r\nX-Twice: 1\r\nx-twice: 2\r\nContent-Length: 14\r\n\r\n{\"model\"
         assert!(written.contains("overloaded_error"));
         let limited = answered(serde_json::json!({"fail": 429, "retry_after": 7})).await;
         assert!(limited.contains("\r\nretry-after: 7\r\n"), "{limited}");
+    }
+
+    #[tokio::test]
+    async fn an_answer_held_at_the_stop_still_reaches_its_client() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let link = Link::new(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        let models = Arc::new(Models::default());
+        let script =
+            serde_json::json!({"model": "m", "answers": [{"text": ["Hola"], "hold": true}]});
+        models.script(serde_json::from_value(script).unwrap());
+        let (tell, stop) = Stop::new();
+        let serving = tokio::spawn(serve(listener, Arc::clone(&models), stop));
+        let asking = tokio::spawn(async move {
+            let outgoing = Outgoing {
+                method: "POST",
+                path: "/v1/messages",
+                bearer: None,
+                body: Some(br#"{"model": "m"}"#.to_vec()),
+            };
+            link.send_idempotent(outgoing, "step").await.unwrap()
+        });
+        while models.received("m").is_empty() {
+            tokio::task::yield_now().await;
+        }
+        tell.send(true).unwrap();
+        assert!(models.release("m"));
+        let answer = asking.await.unwrap();
+        assert!(String::from_utf8(answer.body).unwrap().contains("Hola"));
+        serving.await.unwrap().unwrap();
     }
 }

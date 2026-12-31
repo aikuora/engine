@@ -19,6 +19,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use link::Stop;
 use tokio::net::TcpListener;
 
 pub use assertion::EngineKeyError;
@@ -113,7 +114,8 @@ fn is_origin(issuer: &str) -> bool {
     host.is_some_and(|host| !host.is_empty() && !host.contains(['/', '?', '#', '@']))
 }
 
-/// Serves the provider on `provider` and the control port on `control`, until either fails.
+/// Serves the provider on `provider` and the control port on `control`, until either fails or
+/// `stop`.
 ///
 /// # Errors
 ///
@@ -122,12 +124,14 @@ pub async fn serve(
     provider: TcpListener,
     control: TcpListener,
     issuer: Arc<Issuer>,
+    stop: Stop,
 ) -> io::Result<()> {
     let providing = provider::router(Arc::clone(&issuer));
-    let answering = tokio::spawn(async move { axum::serve(provider, providing).await });
-    let served = axum::serve(control, control::router(issuer)).await;
-    answering.abort();
-    served
+    tokio::try_join!(
+        stop.serve(provider, providing),
+        stop.serve(control, control::router(issuer)),
+    )?;
+    Ok(())
 }
 
 /// 32 random bytes of the operating system's, in unpadded base64url: a code, an access token or a

@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use anyhow::Context as _;
 use issuer::{Issuer, Settings, serve};
+use link::Stop;
 use tokio::net::TcpListener;
 
 const PROVIDER: (&str, &str) = ("ISSUER_PROVIDER_ADDRESS", "0.0.0.0:8080");
@@ -17,14 +18,18 @@ const CLIENT_ID: &str = "ISSUER_CLIENT_ID";
 const ENGINE_KEY_FILE: &str = "ISSUER_ENGINE_KEY_FILE";
 const DEFAULT_PERSON: &str = "ISSUER_DEFAULT_PERSON";
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<()> {
+    link::run(serving)
+}
+
+/// Serves both ports until `stop`.
+async fn serving(stop: Stop) -> anyhow::Result<()> {
     let settings = settings()?;
     let issuer = Arc::new(Issuer::new(&settings)?);
     let provider = listener(PROVIDER).await?;
     let control = listener(CONTROL).await?;
     announce(&settings.issuer, (&provider, &control))?;
-    serve(provider, control, issuer).await?;
+    serve(provider, control, issuer, stop).await?;
     Ok(())
 }
 

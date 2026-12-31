@@ -8,7 +8,7 @@ use std::time::Duration;
 use wasmtime::component::{Component, HasSelf, Linker};
 use wasmtime::{Config, Engine, Store, StoreLimitsBuilder, Trap};
 
-use super::super::ports::ManifestReader;
+use super::super::ports::{ManifestReader, Read};
 use super::project::{BuildHost, CONNECTOR_REACHED, Project};
 
 /// The most memory a component may use while its manifest is read.
@@ -24,8 +24,7 @@ pub struct ComponentReader {
 
 impl ComponentReader {
     pub fn new() -> Result<Self, wasmtime::Error> {
-        let mut config = Config::new();
-        config.epoch_interruption(true);
+        let config = crate::wasm::settings();
         // An engine is made now once, so a configuration it refuses fails at start.
         Engine::new(&config)?;
         Ok(Self { config })
@@ -33,7 +32,7 @@ impl ComponentReader {
 
     /// Reads the manifest twice in an engine of this build's own, whose epoch a thread advances
     /// until both reads end, so no other build's reads share its deadlines.
-    fn read_blocking(&self, component: &[u8]) -> Result<[Result<String, String>; 2], String> {
+    fn read_blocking(&self, component: &[u8]) -> Result<Read<Component>, String> {
         let engine = Engine::new(&self.config).map_err(|error| error.to_string())?;
         let done = Arc::new(AtomicBool::new(false));
         let ticker = {
@@ -48,22 +47,22 @@ impl ComponentReader {
 }
 
 /// Both reads, each in a fresh store and instance, so nothing the first leaves reaches the second.
-fn read_with_deadlines(
-    engine: &Engine,
-    component: &[u8],
-) -> Result<[Result<String, String>; 2], String> {
-    let component = Component::new(engine, component)
+fn read_with_deadlines(engine: &Engine, component: &[u8]) -> Result<Read<Component>, String> {
+    let compiled = Component::new(engine, component)
         .map_err(|_| "it is not a WebAssembly component".to_owned())?;
     let mut linker = Linker::new(engine);
     Project::add_to_linker::<_, HasSelf<_>>(&mut linker, |host| host)
         .map_err(|error| error.to_string())?;
-    let first = read_once(engine, &component, &linker)?;
+    let first = read_once(engine, &compiled, &linker)?;
     let second = if first.is_ok() {
-        read_once(engine, &component, &linker)?
+        read_once(engine, &compiled, &linker)?
     } else {
         first.clone()
     };
-    Ok([first, second])
+    Ok(Read {
+        compiled,
+        answers: [first, second],
+    })
 }
 
 /// One read in a fresh store: the answer, or why the component stopped; `Err` when it never loads.
@@ -108,7 +107,9 @@ fn stopped(error: &wasmtime::Error) -> String {
 }
 
 impl ManifestReader for ComponentReader {
-    async fn read_twice(&self, component: Vec<u8>) -> Result<[Result<String, String>; 2], String> {
+    type Compiled = Component;
+
+    async fn read_twice(&self, component: Vec<u8>) -> Result<Read<Component>, String> {
         // Compiling and running a component is CPU-bound and synchronous: off the runtime's threads.
         let reader = Self {
             config: self.config.clone(),

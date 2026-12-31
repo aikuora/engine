@@ -10,6 +10,7 @@ mod system;
 use std::io;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use link::Stop;
 use tokio::net::TcpListener;
 
 use store::Store;
@@ -25,16 +26,16 @@ impl Shared {
 }
 
 /// Serves the external system on `system` and the control port on `control`, over one empty
-/// store, until either fails.
+/// store, until either fails or `stop`.
 ///
 /// # Errors
 ///
 /// When a listener fails.
-pub async fn serve(system: TcpListener, control: TcpListener) -> io::Result<()> {
+pub async fn serve(system: TcpListener, control: TcpListener, stop: Stop) -> io::Result<()> {
     let shared = Shared::default();
     tokio::try_join!(
-        async { axum::serve(system, system::router(shared.clone())).await },
-        async { axum::serve(control, control::router(shared.clone())).await },
+        stop.serve(system, system::router(shared.clone())),
+        stop.serve(control, control::router(shared)),
     )?;
     Ok(())
 }

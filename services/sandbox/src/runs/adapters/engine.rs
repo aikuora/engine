@@ -4,16 +4,14 @@
 
 use std::time::Duration;
 
-use wasmtime::{Config, Engine, Store, UpdateDeadline};
+use wasmtime::{Engine, Store, UpdateDeadline};
 
 /// How often the engine's epoch advances.
 const TICK: Duration = Duration::from_millis(10);
 
 /// A new engine, whose epoch a thread advances until the engine is gone.
 pub fn ticking() -> Result<Engine, wasmtime::Error> {
-    let mut config = Config::new();
-    config.epoch_interruption(true);
-    let engine = Engine::new(&config)?;
+    let engine = Engine::new(&crate::wasm::settings())?;
     let weak = engine.weak();
     std::thread::spawn(move || {
         while let Some(engine) = weak.upgrade() {

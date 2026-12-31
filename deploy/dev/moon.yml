@@ -21,7 +21,10 @@ tasks:
 
   typecheck:
     command: 'pnpm exec tsc --noEmit -p tsconfig.json'
+    # The sign-in the times share with the end-to-end test reads its generated types.
+    deps: ['repo:e2e-generate']
     inputs:
-      - 'compose.test.ts'
+      - '*.ts'
+      - '/services/conductor/tests/e2e/*.ts'
       - 'tsconfig.json'
       - '/package.json'
