@@ -1,7 +1,7 @@
 use std::future::{Future, ready};
 use std::sync::Mutex;
 
-use super::super::domain::{Build, Outcome};
+use super::super::ports::Read;
 use super::*;
 
 #[derive(Default)]
@@ -41,22 +41,37 @@ impl Compiler for FakeCompiler {
     }
 }
 
-/// A reader that answers the two reads it was given.
+/// A reader that answers the two reads it was given, and compiles a component into its own bytes.
 struct FakeReader([Result<String, String>; 2]);
 
 impl ManifestReader for FakeReader {
+    type Compiled = Vec<u8>;
+
     fn read_twice(
         &self,
-        _: Vec<u8>,
-    ) -> impl Future<Output = Result<[Result<String, String>; 2], String>> + Send {
-        ready(Ok(self.0.clone()))
+        compiled: Vec<u8>,
+    ) -> impl Future<Output = Result<Read<Vec<u8>>, String>> + Send {
+        ready(Ok(Read {
+            compiled,
+            answers: self.0.clone(),
+        }))
     }
 }
 
-fn ports(
-    bundle: &str,
-    reads: [Result<String, String>; 2],
-) -> Ports<FakeBuilds, FakeCompiler, FakeReader> {
+/// What was kept: each component, with what it was compiled into.
+#[derive(Default)]
+struct FakeKeeper(Mutex<Vec<(Vec<u8>, Vec<u8>)>>);
+
+impl ComponentKeeper<Vec<u8>> for FakeKeeper {
+    fn keep(&self, component: &[u8], compiled: Vec<u8>) -> impl Future<Output = ()> + Send {
+        self.0.lock().unwrap().push((component.to_vec(), compiled));
+        ready(())
+    }
+}
+
+type FakePorts = Ports<FakeBuilds, FakeCompiler, FakeReader, FakeKeeper>;
+
+fn ports(bundle: &str, reads: [Result<String, String>; 2]) -> FakePorts {
     let builds = FakeBuilds::default();
     *builds.waiting.lock().unwrap() = Some(Build {
         version_id: "7d1e0c52-3f9a-4b6e-9a0d-1c2b3d4e5f60".to_owned(),
@@ -66,10 +81,11 @@ fn ports(
         builds,
         compiler: FakeCompiler,
         reader: FakeReader(reads),
+        keeper: FakeKeeper::default(),
     }
 }
 
-async fn reported(ports: &Ports<FakeBuilds, FakeCompiler, FakeReader>) -> Outcome {
+async fn reported(ports: &FakePorts) -> Outcome {
     assert!(build_next(ports).await.unwrap());
     let reported = ports.builds.reported.lock().unwrap();
     assert_eq!(reported[0].0, "7d1e0c52-3f9a-4b6e-9a0d-1c2b3d4e5f60");
@@ -95,6 +111,8 @@ async fn a_manifest_read_alike_twice_is_reported_with_the_component_it_was_read_
             component: b"x".to_vec()
         }
     );
+    let kept = ports.keeper.0.lock().unwrap();
+    assert_eq!(*kept, [(b"x".to_vec(), b"x".to_vec())]);
 }
 
 #[tokio::test]
@@ -104,6 +122,7 @@ async fn a_manifest_that_answers_differently_refuses_the_version() {
         [Ok("{\"a\":1}".to_owned()), Ok("{\"a\":2}".to_owned())],
     );
     assert!(matches!(reported(&ports).await, Outcome::Refused(_)));
+    assert!(ports.keeper.0.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

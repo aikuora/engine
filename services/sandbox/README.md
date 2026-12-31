@@ -4,8 +4,8 @@ The isolated runner: it starts one process per project with work, and each asks 
 project's runs, as many at once as its bounds admit, and its next build. Each run's tool runs in
 the WebAssembly component its version's build kept, in a fresh instance of its own within 30
 seconds and 256 MiB, beside the project's other runs, and its only way out is the calls
-`conductor` lets it make, up to 16, each through `egress`. Each component is compiled once and kept,
-so a process started after idling loads it instead of compiling. A build compiles a version's
+`conductor` lets it make, up to 16, each through `egress`. Each component is compiled once, by its
+version's build, and kept, so a run loads it instead of compiling. A build compiles a version's
 bundle into a component with no network, reads its manifest with nothing granted, and sends the
 component to `conductor`, which keeps it with the version. It reports how each ended and accepts no
 connection. It also runs the scripts an agent writes, in Python, each in an instance of its own
@@ -224,9 +224,12 @@ removed, and the component is read from `conductor` by the run's version, at mos
 compiled and kept only once its bytes have the SHA-256 the work names; otherwise the run fails with
 nothing compiled or kept, and the next run reads it again. A component is kept written whole as
 `<name>.partial` beside it and renamed into place, after which every other file of the project's
-folder goes, so the folder keeps only the file kept last; the component of scripts is kept the same
+folder goes but the one kept before it: the folder keeps the version that runs and one just built,
+which may still wait to run. The component of scripts is kept the same
 way in the folder `scripts/` inside it, and one of an earlier build in `scripts/earlier/`. A component that cannot be kept still
-runs, and the next process compiles it again. After `sandbox` restarts, every project's first run compiles. Interface: `Running`,
+runs, and the next process compiles it again. A build keeps what it
+compiled to read the manifest (`WasmtimeComponentKeeper`), before its result leaves, since every
+engine has the settings of `wasm.rs`. After `sandbox` restarts, every project's first run compiles. Interface: `Running`,
 `Ports`, `Exits`, `Parallelism`, `NoRunFits`, `RUN_LIMITS`, and the adapters `ConductorWork`,
 `ConductorCalls`, `ConductorComponents`, `ConductorScriptCalls`, `ComponentRuntime`, `PythonRuntime`,
 `KeptScripts`, `ScriptComponent`, `Kept` and `EgressGate`.
@@ -308,12 +311,12 @@ instance with no WASI and a connector import that stops the component, with 512 
 epoch deadline of 5 seconds, in an engine of the build's own; nothing the first read leaves reaches
 the second, and any other import makes the component fail to load. The version is kept only when both
 reads answer the same text, of at most 262,144 bytes, and the component is at most 64 MiB;
-otherwise it is refused with the reason, which is all that leaves the build. A kept version's
-component goes to `conductor` first, as `application/wasm`, then the result, which names the
+otherwise it is refused with the reason, which is all that leaves the build. What the reader compiled of a kept version
+is kept for its runs. The version's component goes to `conductor` first, as `application/wasm`, then the result, which names the
 component's SHA-256; when `conductor` refuses either or cannot be reached, the version still
 builds and is handed out again. The image's user has a home only for the Wasmtime cache of
 ComponentizeJS's own engine, which the compiled code cannot reach. Interface: `build_next`,
-`Ports`, and the adapters `ConductorBuilds`, `NodeCompiler` and `ComponentReader`.
+`Ports`, and the adapters `ConductorBuilds`, `NodeCompiler`, `ComponentReader` and `WasmtimeComponentKeeper`.
 
 ## Contracts
 
@@ -341,7 +344,7 @@ erDiagram
 - **project folder:** `<project>/`, named by the project's id, made when the project's process
   first keeps its component.
 - **kept component:** `<name>`, its 32-byte tag, then the bytes Wasmtime serialized; after each
-  keep the only file of its folder, the one for the component and engine kept last.
+  keep its folder has that one and the one kept before it.
 
 ## Sensitive zones
 
@@ -357,7 +360,8 @@ loads native code `sandbox` did not compile, has its tests in
 another project's file (`another_projects_kept_file_under_this_projects_name_is_not_loaded`), one
 kept for the project's earlier component
 (`a_file_kept_for_the_projects_earlier_component_is_not_loaded_under_its_new_ones_name`, and
-`a_changed_project_component_gets_a_new_name_and_its_own_compile`), one kept before `sandbox`
+`a_changed_project_component_gets_a_new_name_and_its_own_compile`), one a build kept
+(`what_a_build_kept_is_not_loaded_once_changed_nor_by_another_project`), one kept before `sandbox`
 restarted (`a_file_kept_before_a_restart_under_another_main_key_is_not_loaded`), and the emptying
 itself (`everything_kept_before_a_start_is_gone_once_the_folder_is_emptied` and
 `a_start_whose_folder_cannot_be_emptied_fails`), not that the start calls it; the key's path has
@@ -392,6 +396,7 @@ sequenceDiagram
   participant C as ConductorBuilds
   participant N as NodeCompiler
   participant R as ComponentReader
+  participant K as WasmtimeComponentKeeper
   M->>B: a round
   B->>C: next build
   C-->>B: the version and its bundle, or none
@@ -401,9 +406,10 @@ sequenceDiagram
   else compiled
     N-->>B: the component
     B->>R: read the manifest twice
-    R-->>B: two answers, or why it stopped
+    R-->>B: two answers with what it compiled, or why it stopped
   end
   alt kept
+    B->>K: what it compiled
     B->>C: the component, as application/wasm
     B->>C: the manifest and the component's SHA-256
   else refused
@@ -476,7 +482,7 @@ sequenceDiagram
     else
       R->>K: compile and keep them
       K->>W: compile the component
-      K->>F: write it tagged beside, rename it into place, remove the others
+      K->>F: write it tagged beside, rename it into place, remove all but it and the one before
     end
   end
   K-->>R: the component, cached by its SHA-256

@@ -11,6 +11,7 @@ use crate::digest::sha256;
 const PROJECT: &str = "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01";
 const FIRST: &str = "7d1e0c52-3f9a-4b6e-9a0d-1c2b3d4e5f60";
 const SECOND: &str = "8e2f1d63-4a0b-4c7f-8b1e-2d3c4e5f6a71";
+const THIRD: &str = "9f3a2e74-5b1c-4d80-9c2f-3e4d5f6a7b82";
 /// A `run` that traps.
 const TRAPS: &str = "unreachable";
 const ANSWERED: &str = "{}";
@@ -130,7 +131,31 @@ async fn runs_of_two_versions_run_side_by_side_each_from_the_component_its_own_b
     let mut read = asked(&runtime);
     read.sort_unstable();
     assert_eq!(read, [FIRST, SECOND], "each version's own, once");
-    assert_eq!(kept_in(&folder).len(), 1, "only the file kept last");
+}
+
+/// One version runs while the next one, already built, waits for its approval, so each has its
+/// file; no earlier one stays, nor what a stopped process left half written.
+#[tokio::test]
+async fn only_the_two_components_kept_last_stay() {
+    let folder = folder("two-last");
+    let texts = [ANSWER, TRAPS, "(i32.const 0)"].map(component);
+    let versions = [FIRST, SECOND, THIRD];
+    let components: Vec<_> = versions.into_iter().zip(texts.clone()).collect();
+    let runtime = runtime_of(&folder, &components);
+    for (version, text) in &components {
+        // Before each keep, as a process stopped while it wrote leaves it.
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("cut-short.partial"), b"half").unwrap();
+        ran(&runtime, of(version, text)).await;
+    }
+    let mut kept: Vec<String> = kept_in(&folder)
+        .iter()
+        .map(|name| name.split_once('-').unwrap().0.to_owned())
+        .collect();
+    kept.sort_unstable();
+    let mut last = [&texts[1], &texts[2]].map(|text| sha256(text.as_bytes()));
+    last.sort_unstable();
+    assert_eq!(kept, last);
 }
 
 #[tokio::test]

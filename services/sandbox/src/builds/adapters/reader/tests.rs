@@ -64,6 +64,7 @@ async fn reads(body: &str) -> [Result<String, String>; 2] {
         .read_twice(component(body))
         .await
         .unwrap()
+        .answers
 }
 
 #[tokio::test]
@@ -127,10 +128,7 @@ async fn a_component_that_imports_anything_else_is_refused() {
         .unwrap()
         .read_twice(component_importing(environment, &answer(100)))
         .await;
-    assert_eq!(
-        refused,
-        Err("the component stopped with an error".to_owned())
-    );
+    assert_eq!(refused.unwrap_err(), "the component stopped with an error");
 }
 
 #[tokio::test]
@@ -139,5 +137,5 @@ async fn bytes_that_are_not_a_component_are_refused() {
         .unwrap()
         .read_twice(b"not a component".to_vec())
         .await;
-    assert_eq!(refused, Err("it is not a WebAssembly component".to_owned()));
+    assert_eq!(refused.unwrap_err(), "it is not a WebAssembly component");
 }

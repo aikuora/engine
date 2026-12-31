@@ -4,7 +4,8 @@
 //! holds the HMAC-SHA256, under the project's key, of that name and the compiled bytes, then those
 //! bytes. A file is deserialized only once its tag checks, so only bytes this sandbox compiled for
 //! this project and an engine like this one, since it started, ever load; any other is removed, and
-//! the component compiled and kept again. The folder holds only the file kept last.
+//! the component compiled and kept again. The folder holds the two files kept last: the one of the
+//! version that runs, and the one of a version just built, which may still wait to run.
 
 use std::hash::{Hash as _, Hasher};
 use std::io::{self, Read as _, Write as _};
@@ -47,6 +48,11 @@ impl Kept {
         }
     }
 
+    /// Those kept apart in `folder` of this project's own folder, tagged with the same key.
+    pub fn inside(&self, folder: &str) -> Self {
+        Self::new(self.folder.join(folder), self.key.clone())
+    }
+
     /// Removes everything in `folder`, every project's kept components, as the main process does
     /// at start before any project process: its key is new, so nothing kept before could load, and
     /// a tag that fails after is never a leftover. A link is removed, never followed.
@@ -77,11 +83,43 @@ impl Kept {
         component: &[u8],
     ) -> wasmtime::Result<Component> {
         let compiled = Component::new(engine, component)?;
-        if let Some(name) = name(engine, digest) {
-            // A component that cannot be kept still runs; the next process compiles it again.
-            let _kept = self.keep(&name, &compiled);
-        }
+        // A component that cannot be kept still runs; the next process compiles it again.
+        let _kept = self.keep(digest, &compiled);
         Ok(compiled)
+    }
+
+    /// Keeps `component`, compiled from the one whose SHA-256 the caller made `digest`, in lowercase
+    /// hexadecimal, then removes every file but it and the one kept before it, so earlier versions
+    /// do not pile up; a folder in it holds what another runtime keeps.
+    pub fn keep(&self, digest: &str, component: &Component) -> io::Result<()> {
+        let name = name(component.engine(), digest)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "not a SHA-256"))?;
+        let compiled = component.serialize().map_err(io::Error::other)?;
+        let _keeping = self.keeping.lock().unwrap_or_else(PoisonError::into_inner);
+        self.write(&name, &compiled)?;
+        for earlier in self.but_the_two_last(&name)? {
+            std::fs::remove_file(earlier)?;
+        }
+        Ok(())
+    }
+
+    /// The files of the folder that go once `name` is kept: all but it and the one kept before it.
+    fn but_the_two_last(&self, name: &str) -> io::Result<Vec<PathBuf>> {
+        let mut others = Vec::new();
+        for entry in std::fs::read_dir(&self.folder)? {
+            let entry = entry?;
+            let about = entry.metadata()?;
+            if !about.is_dir() && entry.file_name() != name {
+                // One left half written always goes: none is being written now.
+                let whole = entry.path().extension().is_none_or(|end| end != PARTIAL);
+                others.push((whole, about.modified()?, entry.path()));
+            }
+        }
+        others.sort_unstable();
+        if others.last().is_some_and(|(whole, ..)| *whole) {
+            others.pop();
+        }
+        Ok(others.into_iter().map(|(_, _, path)| path).collect())
     }
 
     /// The component kept as `name`, when its file's tag checks and it deserializes. A file that
@@ -113,21 +151,6 @@ impl Kept {
             .tagger()
             .chain_update(name.as_bytes())
             .chain_update(compiled)
-    }
-
-    /// Keeps `component` as `name`, then removes every other file of the folder, so earlier
-    /// versions do not pile up; a folder in it holds what another runtime keeps.
-    fn keep(&self, name: &str, component: &Component) -> io::Result<()> {
-        let compiled = component.serialize().map_err(io::Error::other)?;
-        let _keeping = self.keeping.lock().unwrap_or_else(PoisonError::into_inner);
-        self.write(name, &compiled)?;
-        for entry in std::fs::read_dir(&self.folder)? {
-            let entry = entry?;
-            if entry.file_name() != name && !entry.file_type()?.is_dir() {
-                std::fs::remove_file(entry.path())?;
-            }
-        }
-        Ok(())
     }
 
     /// Writes the file of `name`: its tag, then `compiled`, written whole beside it and renamed

@@ -83,7 +83,8 @@ whose loopback address matches any port.
 
 A deploy's build keeps the component it compiled with its version, in `conductor`'s PostgreSQL,
 and each run loads the component of the version that was newest when its tool call was asked for,
-so a project's tools run once the deploy API says its version runs.
+so a project's tools run once the deploy API says its version runs. `sandbox` keeps that component
+compiled too, so the first run of a version loads it.
 
 Every model call of the local run reaches the test model provider, `egress` sending both kinds,
 `anthropic` and `openai`, to it over plain HTTP on the Compose network; with nothing scripted, it

@@ -7,8 +7,8 @@
 //   process of the project gone before each part and once at once after: from the app's request
 //   to the write's step saved, and from the app's answer approving it to the call reaching the
 //   notes API, each including the platform token's check, and the second the replay's start;
-// - the time a project process spends compiling a component again when the runs of two versions
-//   alternate across its restarts, since its folder keeps only the file it kept last: a newer
+// - the time a project process takes to start a run when the runs of two versions alternate across
+//   its restarts, each from the compiled component its folder keeps: a newer
 //   version whose tool's words differ, which the caller deploys, then, each after the process
 //   idled out, a read of the newer version and the replay of a write asked under the older one,
 //   twice;
@@ -231,9 +231,9 @@ async function olderReplay(
 }
 
 /** `sandbox`'s start of each run while the runs of two versions alternate across the process's
- * restarts, each compiling its component again, in milliseconds; `changed` deploys the newer
+ * restarts, each from its version's kept component, in milliseconds; `changed` deploys the newer
  * version, its tool's words changed and its declarations the same, so it waits for no one. */
-export async function recompiles(on: Agents, changed: () => Promise<void>): Promise<Spread> {
+export async function alternates(on: Agents, changed: () => Promise<void>): Promise<Spread> {
   const asked = await Promise.all(
     ["first", "second"].map((which) => on.api.addNote(`asked before a deploy, ${which}`)),
   );
