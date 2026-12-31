@@ -22,6 +22,15 @@ x-build: &build
   labels:
     engine.local: "true"
 
+# How often each service is asked whether it is healthy: four times a second while it starts, so what
+# waits for it starts at once, and then every 30 seconds, since each question starts a program in
+# its container and costs a machine at rest. `start_interval` needs Docker Engine 25 or later.
+x-healthy: &healthy
+  interval: 30s
+  retries: 3
+  start_period: 60s
+  start_interval: 250ms
+
 services:
   # It serves TLS 1.3 alone with its certificate, and lets a network connection in only over TLS
   # (`deploy/local/postgres/pg_hba.conf`). It checks that its key is its own user's and readable by
@@ -58,9 +67,8 @@ services:
     ports:
       - "127.0.0.1::5432"
     healthcheck:
+      <<: *healthy
       test: ["CMD", "pg_isready", "-U", "postgres"]
-      interval: 1s
-      retries: 60
 
   conductor-migrate:
     build: { <<: *build, target: conductor }
@@ -142,10 +150,9 @@ services:
       - openbao-audit:/openbao/logs
     networks: [openbao]
     healthcheck:
+      <<: *healthy
       # Healthy once it answers, sealed or not: `bao status` exits 1 only when it cannot ask.
       test: ["CMD-SHELL", "bao status -address=https://127.0.0.1:8200 -tls-server-name=openbao -ca-cert=/run/secrets/ca >/dev/null 2>&1; [ $$? -ne 1 ]"]
-      interval: 1s
-      retries: 60
 
   # Initializes, unseals and prepares OpenBao, and hands vault a fresh token; see its script. It
   # runs as root to write its volumes, and is the only one to mount the unseal key.
