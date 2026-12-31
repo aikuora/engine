@@ -183,11 +183,12 @@ with the database that the migrations make.
 | `conductor install` | Makes the operator's credential the first time, and prints it. It is shown only then |
 | `conductor serve` | Serves the APIs, moves the agents' turns forward and writes the events |
 
-When `conductor serve` is told to stop, with a SIGTERM, it ends its event streams, and the other requests under way get their
-answers within the limit that [`link`](../../crates/link/README.md) sets. A turn or a run it leaves is taken up again at the next start.
-
 Each one refuses to start when a setting it needs is missing or invalid. Every name starts with
 `AIKUORA_CONDUCTOR_`.
+
+A SIGTERM tells `conductor serve` to stop. It ends its event streams, and each app opens its own again. The other requests under way
+have a short time to get their answers, which [`link`](../../crates/link/README.md) sets. An agent's turn that was left halfway
+[goes on later](../../docs/conductor/agents.md), and so does [a run](../../docs/conductor/runs.md#when-a-run-is-lost).
 
 **Where it listens and what it reaches**
 
