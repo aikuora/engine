@@ -163,5 +163,6 @@ shell.
 | Document | What it answers |
 |---|---|
 | [docs/checks.md](docs/checks.md) | What does each check reject, when does the CI run it, and how do the hooks run them? |
+| [docs/conductor/](docs/conductor) | How does each module of `conductor` work? One page for each, listed in [its `README.md`](services/conductor/README.md) |
 | [docs/releases.md](docs/releases.md) | How is the engine released, what does a release publish, and how is it rehearsed and verified? |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | How do I propose a change? |
