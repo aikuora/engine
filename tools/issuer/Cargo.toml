@@ -22,6 +22,8 @@ axum.workspace = true
 base64.workspace = true
 hmac.workspace = true
 jsonwebtoken.workspace = true
+# How the program ends when it is told to stop.
+link = { workspace = true, features = ["stop"] }
 rcgen.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -9,12 +9,11 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 axum.workspace = true
+# How the program ends when it is told to stop.
+link = { workspace = true, features = ["stop"] }
 serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["net"] }
-
-[dev-dependencies]
-link.workspace = true
 
 [lints]
 workspace = true

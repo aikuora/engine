@@ -16,10 +16,16 @@ carry = ["tokio/io-util", "tokio/net", "tokio/rt", "tokio/sync"]
 # A TLS 1.3 listener for axum, which `conductor`'s internal listener, `egress` and `vault` serve
 # their APIs with.
 serve = ["dep:axum", "dep:rustls", "dep:tokio-rustls", "tokio/net"]
+# What a program that serves does at SIGTERM, for every unit and tool that a container runs and
+# that no init process stops.
+stop = ["dep:axum", "dep:futures-util", "tokio/macros", "tokio/net", "tokio/rt-multi-thread", "tokio/signal", "tokio/sync"]
 
 [dependencies]
-# Only with `serve`: axum's `Listener`, which the TLS listener is.
+# Only with `serve`, for axum's `Listener`, which the TLS listener is, and with `stop`, for its
+# server.
 axum = { workspace = true, optional = true }
+# Only with `stop`: an event stream's body, ended at the stop.
+futures-util = { workspace = true, optional = true }
 # `form` sends an OAuth grant to a token endpoint, form-encoded.
 reqwest = { workspace = true, features = ["form"] }
 # Only with `tls`: rustls on the aws-lc-rs provider, with post-quantum key exchange, verified

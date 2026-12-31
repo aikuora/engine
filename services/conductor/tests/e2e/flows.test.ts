@@ -1205,4 +1205,11 @@ describe("flows", () => {
       expect(found(apart, await personalOf(on))).toEqual([]);
     },
   );
+
+  // Last, since nothing is started again.
+  step("every program ends by itself when it is told to stop", async (on) => {
+    for (const program of ["sandbox", "egress", "conductor", "vault", "model", "issuer"]) {
+      await on.stack.stop(program);
+    }
+  });
 });

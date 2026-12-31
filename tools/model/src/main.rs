@@ -7,18 +7,23 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use anyhow::Context as _;
+use link::Stop;
 use model::{Models, serve};
 use tokio::net::TcpListener;
 
 const PROVIDER_ADDRESS: (&str, &str) = ("MODEL_PROVIDER_ADDRESS", "0.0.0.0:8080");
 const CONTROL_ADDRESS: (&str, &str) = ("MODEL_CONTROL_ADDRESS", "0.0.0.0:8081");
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<()> {
+    link::run(serving)
+}
+
+/// Serves both ports until `stop`.
+async fn serving(stop: Stop) -> anyhow::Result<()> {
     let provider = TcpListener::bind(address(PROVIDER_ADDRESS)?).await?;
     let control = TcpListener::bind(address(CONTROL_ADDRESS)?).await?;
     announce(&provider, &control)?;
-    serve(provider, control, Arc::new(Models::default())).await?;
+    serve(provider, control, Arc::new(Models::default()), stop).await?;
     Ok(())
 }
 

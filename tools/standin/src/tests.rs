@@ -1,6 +1,6 @@
 //! Both ports, over HTTP, as `egress` and a test reach them.
 
-use link::{Link, Outgoing};
+use link::{Link, Outgoing, Stop};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 
@@ -18,7 +18,7 @@ async fn running() -> (Link, Link) {
         Link::new(&format!("http://{}", listener.local_addr().unwrap())).unwrap()
     };
     let links = (of(&system), of(&control));
-    tokio::spawn(serve(system, control));
+    tokio::spawn(serve(system, control, Stop::never()));
     links
 }
 

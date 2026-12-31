@@ -144,7 +144,8 @@ erDiagram
 ## Configuration
 
 `vault serve`, the default command, runs the API. `vault migrate` updates the database. Each one refuses to
-start when a setting it needs is missing or invalid.
+start when a setting it needs is missing or invalid. When `vault serve` is told to stop, by a SIGTERM, the requests
+under way get their answers within the limit [`link`](../../crates/link/README.md) sets.
 
 | Variable | What it holds |
 |---|---|

@@ -30,7 +30,7 @@ use std::io::Write;
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::middleware;
-use link::{Authority, Identity, Link, TlsListener};
+use link::{Authority, Identity, Link, Stop, TlsListener};
 use tokio::net::TcpListener;
 
 use crate::config::{ServeConfig, application_database_url, migration_database_url};
@@ -126,8 +126,9 @@ fn units(
     })
 }
 
-/// Serves both APIs, the internal ones over TLS; the container's init process stops it.
-async fn serve(config: ServeConfig) -> Result<(), ServeError> {
+/// Serves both APIs, the internal ones over TLS, until `stop`. What it does by itself goes on while
+/// the requests under way get their answers.
+async fn serve(config: ServeConfig, stop: Stop) -> Result<(), ServeError> {
     let requests = requests::Requests::new(config.requests.clone());
     let units = units(&config, &requests)?;
     let internal = &config.tls.internal;
@@ -147,14 +148,14 @@ async fn serve(config: ServeConfig) -> Result<(), ServeError> {
     let platform = Platform::new(&pool, units, configured);
     let public = TcpListener::bind(config.platform_address).await?;
     let internal = TlsListener::new(TcpListener::bind(config.internal_address).await?, &identity);
-    let public = axum::serve(public, platform_api(platform.clone()));
+    let public = stop.serve(public, platform_api(platform.clone()));
     let origin = platform.address.origin().to_owned();
     let feed = tokio::spawn(events::serve_feed(pool.clone(), origin, config.retention));
     let turns = tokio::spawn(agents::serve_turns(platform.clone(), pool));
     let expiry = tokio::spawn(governance::serve_expiry(platform.clone()));
     let lost = tokio::spawn(runs::serve_lost(platform.clone()));
-    let internal = axum::serve(internal, internal_api(platform));
-    let served = tokio::try_join!(public.into_future(), internal.into_future());
+    let internal = stop.serve(internal, internal_api(platform));
+    let served = tokio::try_join!(public, internal);
     feed.abort();
     turns.abort();
     expiry.abort();
@@ -163,14 +164,24 @@ async fn serve(config: ServeConfig) -> Result<(), ServeError> {
     Ok(())
 }
 
+/// `conductor migrate` or `conductor install`, which a stop does not cut: ended half-way, it would
+/// look done.
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    let command = std::env::args().nth(1).unwrap_or_default();
-    match command.as_str() {
+async fn once(command: &str) -> anyhow::Result<()> {
+    match command {
         "migrate" => migrate(&migration_database_url(&::config::environment())?).await?,
         "install" => install(&application_database_url(&::config::environment())?).await?,
-        "serve" => serve(ServeConfig::read(&::config::environment())?).await?,
         other => anyhow::bail!("unknown command `{other}`: use `migrate`, `install` or `serve`"),
     }
+    Ok(())
+}
+
+fn main() -> anyhow::Result<()> {
+    let command = std::env::args().nth(1).unwrap_or_default();
+    if command != "serve" {
+        return once(&command);
+    }
+    let config = ServeConfig::read(&::config::environment())?;
+    link::run(|stop| serve(config, stop))?;
     Ok(())
 }

@@ -2470,6 +2470,7 @@ name = "link"
 version = "0.0.0"
 dependencies = [
  "axum",
+ "futures-util",
  "keys",
  "reqwest",
  "rustls",
@@ -4421,6 +4422,7 @@ dependencies = [
  "base64 0.23.1",
  "hmac 0.13.0",
  "jsonwebtoken",
+ "link",
  "rcgen",
  "serde",
  "serde_json",

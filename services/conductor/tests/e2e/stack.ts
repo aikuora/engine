@@ -37,6 +37,10 @@ const ATTACKING = {
   AIKUORA_SANDBOX_PROJECT_PROGRAM: "/usr/local/bin/attacks",
 };
 
+/** How long a stopped unit has to end before it is killed, and the exit code of one that was. */
+const ENDS_WITHIN_SECONDS = 2;
+const KILLED = 137;
+
 /** One check of `probe.mjs`: what it tries, and where. */
 export interface Check {
   try:
@@ -224,9 +228,14 @@ export class Stack {
     return `${this.name}-${service}-1`;
   }
 
-  /** Stops a unit as its container's stop does, letting it end. */
+  /** Stops a unit as a new version or the machine's stop does, and fails when it did not end by
+   * itself within the time a stop on one machine gives it. */
   async stop(service: string): Promise<void> {
-    await run("docker", ["stop", this.container(service)]);
+    const container = this.container(service);
+    await run("docker", ["stop", "-t", `${ENDS_WITHIN_SECONDS}`, container]);
+    const exited = ["inspect", "-f", "{{.State.ExitCode}}", container];
+    const code = Number((await run("docker", exited)).stdout);
+    if (code === KILLED) throw new Error(`${service} was killed: it did not end at SIGTERM`);
   }
 
   /** Kills a unit at once, as a crash would, mid-way through whatever it does. */

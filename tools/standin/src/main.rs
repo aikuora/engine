@@ -5,10 +5,15 @@
 use std::io::Write as _;
 
 use anyhow::Context as _;
+use link::Stop;
 use tokio::net::TcpListener;
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<()> {
+    link::run(serve)
+}
+
+/// Serves both ports until `stop`.
+async fn serve(stop: Stop) -> anyhow::Result<()> {
     let system = bound("STANDIN_PROVIDER_ADDRESS", "0.0.0.0:8080").await?;
     let control = bound("STANDIN_CONTROL_ADDRESS", "0.0.0.0:8081").await?;
     let (at, told) = (system.local_addr()?, control.local_addr()?);
@@ -16,7 +21,7 @@ async fn main() -> anyhow::Result<()> {
         std::io::stdout(),
         "listening provider={at} control={told}\nready"
     )?;
-    Ok(standin::serve(system, control).await?)
+    Ok(standin::serve(system, control, stop).await?)
 }
 
 /// A listener on the address the variable `name` gives, or on `default` when it is unset.

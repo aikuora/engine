@@ -1,0 +1,117 @@
+//! What a program that serves does when it is told to stop, by the SIGTERM that a container's stop
+//! or a new version sends. It takes no new connection and ends its event streams, which their
+//! clients open again. The other requests under way get their answers, for as long as
+//! `UNDER_WAY_LIMIT`, and then the program ends. A container's first process gets no signal that
+//! it does not handle, so without this it would go on until it is killed.
+
+use std::future::pending;
+use std::io;
+use std::time::Duration;
+
+use axum::Router;
+use axum::body::Body;
+use axum::extract::State;
+use axum::http::header;
+use axum::middleware::map_response_with_state;
+use axum::response::Response;
+use axum::serve::Listener;
+use futures_util::StreamExt as _;
+use tokio::runtime::Runtime;
+use tokio::signal::unix::{SignalKind, signal};
+use tokio::sync::watch;
+
+/// How long what is under way goes on once the program is told to stop: under the 2 seconds after
+/// which a stop on one machine kills it, with room for the program to end.
+pub const UNDER_WAY_LIMIT: Duration = Duration::from_millis(1_800);
+const EVENT_STREAM: &[u8] = b"text/event-stream";
+
+/// Whether the program was told to stop.
+#[derive(Clone)]
+pub struct Stop {
+    told: watch::Receiver<bool>,
+}
+
+impl Stop {
+    /// A stop, and what tells it by sending `true`.
+    #[must_use]
+    pub fn new() -> (watch::Sender<bool>, Self) {
+        let (tell, told) = watch::channel(false);
+        (tell, Self { told })
+    }
+
+    /// A stop that nothing tells, for a server that lives as long as the test that starts it.
+    #[must_use]
+    pub fn never() -> Self {
+        Self::new().1
+    }
+
+    /// Waits until the program is told to stop.
+    pub async fn told(mut self) {
+        if self.told.wait_for(|told| *told).await.is_err() {
+            // Nothing is left that could tell it.
+            pending::<()>().await;
+        }
+    }
+
+    /// Serves `router` on `listener` until the program is told to stop and every request under way
+    /// got its answer.
+    ///
+    /// # Errors
+    ///
+    /// When the listener fails.
+    pub async fn serve<L>(&self, listener: L, router: Router) -> io::Result<()>
+    where
+        L: Listener,
+        L::Addr: std::fmt::Debug,
+    {
+        let router = router.layer(map_response_with_state(self.clone(), ending));
+        axum::serve(listener, router)
+            .with_graceful_shutdown(self.clone().told())
+            .await
+    }
+}
+
+/// Runs `program` until it ends, or until `UNDER_WAY_LIMIT` after a SIGTERM, which it is told of
+/// through its `Stop`. The signal counts from the start, also while `program` still waits for what
+/// it needs to serve.
+///
+/// # Errors
+///
+/// Those of `program`, or that the system gives no thread or no signal.
+pub fn run<F, E>(program: impl FnOnce(Stop) -> F) -> Result<(), E>
+where
+    F: Future<Output = Result<(), E>>,
+    E: From<io::Error>,
+{
+    let runtime = Runtime::new()?;
+    let ended = runtime.block_on(async {
+        let mut asked = signal(SignalKind::terminate())?;
+        let (tell, stop) = Stop::new();
+        let overdue = async {
+            asked.recv().await;
+            let _nobody_serves = tell.send(true);
+            tokio::time::sleep(UNDER_WAY_LIMIT).await;
+        };
+        tokio::select! {
+            ended = program(stop) => ended,
+            () = overdue => Ok(()),
+        }
+    });
+    // Without waiting for a blocking task, such as the search for a name that nobody answers.
+    runtime.shutdown_background();
+    ended
+}
+
+/// `response`, whose body ends at `stop` when it is an event stream: such a stream has no end of
+/// its own to wait for.
+async fn ending(State(stop): State<Stop>, response: Response) -> Response {
+    let kind = response.headers().get(header::CONTENT_TYPE);
+    if !kind.is_some_and(|kind| kind.as_bytes().starts_with(EVENT_STREAM)) {
+        return response;
+    }
+    response.map(|body| Body::from_stream(body.into_data_stream().take_until(stop.told())))
+}
+
+#[cfg(test)]
+#[path = "stop_tests.rs"]
+mod tests;

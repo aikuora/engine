@@ -14,8 +14,9 @@ mod keys;
 mod vault;
 
 use axum::Router;
-use link::{Authority, Identity, Link, TlsListener};
+use link::{Authority, Identity, Link, Stop, TlsListener};
 use tokio::net::TcpListener;
+use tokio::runtime::Runtime;
 
 use crate::config::{ServeConfig, migration_database_url};
 use database::StoreError;
@@ -51,8 +52,8 @@ fn credential_api(vault: Vault) -> Router {
     routes.with_state(vault)
 }
 
-/// Serves the credential API over TLS; the container's init process stops it.
-async fn serve(config: ServeConfig) -> Result<(), VaultError> {
+/// Serves the credential API over TLS until `stop`.
+async fn serve(config: ServeConfig, stop: Stop) -> Result<(), VaultError> {
     let identity = Identity::read(&config.tls.certificate, &config.tls.key)?;
     let pool = database::connect(&config.database_url).await?;
     let authority = Authority::read(&config.authority)?;
@@ -65,15 +66,21 @@ async fn serve(config: ServeConfig) -> Result<(), VaultError> {
     };
     let vault = Vault::start(&pool, &start).await?;
     let listener = TlsListener::new(TcpListener::bind(config.address).await?, &identity);
-    axum::serve(listener, credential_api(vault)).await?;
+    stop.serve(listener, credential_api(vault)).await?;
     Ok(())
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<()> {
     match std::env::args().nth(1).as_deref() {
-        Some("migrate") => migrate(&migration_database_url(&::config::environment())?).await?,
-        None | Some("serve") => serve(ServeConfig::read(&::config::environment())?).await?,
+        // A stop does not cut it: ended half-way, it would look done.
+        Some("migrate") => {
+            let url = migration_database_url(&::config::environment())?;
+            Runtime::new()?.block_on(migrate(&url))?;
+        }
+        None | Some("serve") => {
+            let config = ServeConfig::read(&::config::environment())?;
+            link::run(|stop| serve(config, stop))?;
+        }
         Some(other) => anyhow::bail!("unknown command `{other}`: use `migrate` or `serve`"),
     }
     Ok(())

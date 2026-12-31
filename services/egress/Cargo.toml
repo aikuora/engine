@@ -14,7 +14,7 @@ futures-util.workspace = true
 # Every client of a connector's external system, an OIDC provider or a model provider, over the
 # system's roots; `conductor` and `vault` trusting only the installation's authority; and egress's
 # own TLS listener.
-link = { workspace = true, features = ["tls", "serve"] }
+link = { workspace = true, features = ["tls", "serve", "stop"] }
 rig-core.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
