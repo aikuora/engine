@@ -285,6 +285,8 @@ impl RecordStore for PgRecord {
         (connector, revocation): (&str, &RevocationId),
         seconds: u32,
     ) -> Result<Vec<RecordedCall>, StoreError> {
+        // Only calls recorded before the revocation: one recorded later, once the use is approved
+        // again, never moves it back to `pending`.
         let mut transaction = in_project(&self.pool, project).await?;
         let rows: Vec<CallRow> = sqlx::query_as(
             "SELECT c.id, c.run_id::text, c.connector, c.method, c.path,

@@ -33,6 +33,7 @@ pub(super) async fn list_writes(
         store.list_runs(work, &list.runs, &list.id).await?;
         if let Some((session, step)) = session {
             let place = format!("list/{}", list.id);
+            // The event's `approval_id` is the list's, since one answer is for all of it.
             let waits = (place.as_str(), &list.id, &list.tree);
             sessions
                 .run_waits(work, project, (session, step), waits)

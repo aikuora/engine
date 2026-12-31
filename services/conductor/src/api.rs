@@ -1,5 +1,8 @@
 //! The APIs conductor serves and the `OpenAPI` document of each, built from its routes' own
 //! declarations, so a document cannot differ from the code that answers it.
+//!
+//! Two kinds of answer are in no document: `500` when the store fails, and axum's own `400`, `413`,
+//! `415` or `422` to a body that is malformed, too large or not JSON.
 
 use utoipa::openapi::security::{Http, HttpAuthScheme, HttpBuilder, SecurityScheme};
 use utoipa::{Modify, OpenApi};

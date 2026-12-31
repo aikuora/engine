@@ -1,6 +1,7 @@
 //! An agent's script as a run: asked for once by its session's step, each tool it calls decided as a
 //! call of the model is and run as a run of its own, and moved by how that run ends. Every work that
-//! moves both holds the tool's run before the script's.
+//! moves both holds the tool's run, with every run of its group, before the script's, then the
+//! session, then the script's component, and the record's chain last.
 
 use std::collections::HashMap;
 

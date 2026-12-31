@@ -191,6 +191,7 @@ impl KeptInput {
         };
         let not = match state {
             RunState::Succeeded => return InputOutcome::Done(output),
+            // Run again, the tool asked for something else than the first time.
             RunState::Diverged => NotDone::Diverged,
             _ if unknown => NotDone::Uncertain,
             _ if refused => NotDone::Refused,
