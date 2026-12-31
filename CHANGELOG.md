@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.1](https://github.com/aikuora/engine/compare/engine-v0.5.0...engine-v0.5.1) (2026-12-31)
+
+
+### Performance
+
+* open a project in seconds, and end when told to stop ([#40](https://github.com/aikuora/engine/issues/40)) ([8cf9b86](https://github.com/aikuora/engine/commit/8cf9b861371eba4f9948c854f1f7716e683fca74))
+
 ## [0.5.0](https://github.com/aikuora/engine/compare/engine-v0.4.0...engine-v0.5.0) (2026-12-31)
 
 
