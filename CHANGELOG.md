@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.5.0](https://github.com/aikuora/engine/compare/engine-v0.4.0...engine-v0.5.0) (2026-12-31)
+
+
+### Features
+
+* approve many writes with one answer ([#35](https://github.com/aikuora/engine/issues/35)) ([0301c05](https://github.com/aikuora/engine/commit/0301c054629666e603e14e04f0bc7118650ec0d3))
+* let a script call one tool with many inputs ([#31](https://github.com/aikuora/engine/issues/31)) ([4591259](https://github.com/aikuora/engine/commit/4591259643dea0b7197d82df48751ddbb4d725c8))
+* take back a run whose process stopped ([#28](https://github.com/aikuora/engine/issues/28)) ([01b3b16](https://github.com/aikuora/engine/commit/01b3b16bb95be80e68b3a5ceb9ebfe9132e892df))
+
+
+### Bug Fixes
+
+* read a record with its own table ([#38](https://github.com/aikuora/engine/issues/38)) ([edc4f30](https://github.com/aikuora/engine/commit/edc4f30b54830617841cc1031995414743a854c0))
+* read a screen that can mean only one thing ([#36](https://github.com/aikuora/engine/issues/36)) ([fcec8d5](https://github.com/aikuora/engine/commit/fcec8d57b09c683a11fc751e0902a9c174f12bff))
+
 ## [0.4.0](https://github.com/aikuora/engine/compare/engine-v0.3.0...engine-v0.4.0) (2026-12-30)
 
 
