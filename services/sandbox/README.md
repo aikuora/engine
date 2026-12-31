@@ -224,8 +224,9 @@ removed, and the component is read from `conductor` by the run's version, at mos
 compiled and kept only once its bytes have the SHA-256 the work names; otherwise the run fails with
 nothing compiled or kept, and the next run reads it again. A component is kept written whole as
 `<name>.partial` beside it and renamed into place, after which every other file of the project's
-folder goes but the one kept before it: the folder keeps the version that runs and one just built,
-which may still wait to run. The component of scripts is kept the same
+folder goes but the one kept before it. So the next version, built and still waiting for its
+approval, does not take the place of the one that runs; after more builds than one, the version that
+runs is compiled again when it next loads. The component of scripts is kept the same
 way in the folder `scripts/` inside it, and one of an earlier build in `scripts/earlier/`. A component that cannot be kept still
 runs, and the next process compiles it again. A build keeps what it
 compiled to read the manifest (`WasmtimeComponentKeeper`), before its result leaves, since every

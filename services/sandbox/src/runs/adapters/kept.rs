@@ -4,8 +4,9 @@
 //! holds the HMAC-SHA256, under the project's key, of that name and the compiled bytes, then those
 //! bytes. A file is deserialized only once its tag checks, so only bytes this sandbox compiled for
 //! this project and an engine like this one, since it started, ever load; any other is removed, and
-//! the component compiled and kept again. The folder holds the two files kept last: the one of the
-//! version that runs, and the one of a version just built, which may still wait to run.
+//! the component compiled and kept again. The folder holds the two files kept last, so the
+//! next version, built and still waiting for its approval, does not take the place of the one that
+//! runs; after more builds than one, the version that runs is compiled again when it next loads.
 
 use std::hash::{Hash as _, Hasher};
 use std::io::{self, Read as _, Write as _};
