@@ -22,9 +22,9 @@ use tokio::runtime::Runtime;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::watch;
 
-/// How long what is under way goes on once the program is told to stop: under the 2 seconds after
-/// which a stop on one machine kills it, with room for a busy machine to end the program.
-pub const UNDER_WAY_LIMIT: Duration = Duration::from_millis(1_700);
+/// How long what is under way goes on once the program is told to stop. A stop on one machine kills
+/// the program after 2 seconds, and Docker may take almost half of one to see that it ended.
+pub const UNDER_WAY_LIMIT: Duration = Duration::from_millis(1_500);
 const EVENT_STREAM: &[u8] = b"text/event-stream";
 
 /// Whether the program was told to stop.
