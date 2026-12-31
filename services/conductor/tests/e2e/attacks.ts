@@ -156,7 +156,7 @@ export async function attacked(
   }
 }
 
-/** The fewest connections a flood tries while another project's calls are timed. */
+/** The fewest connections a flood tries before another project's calls are timed beside it. */
 const FLOODED = 1_000;
 /** How often, at most, a process's refusals reach the record, in milliseconds. */
 const TOGETHER = 5_000;
@@ -189,11 +189,17 @@ export async function flooded<T>(
   await stack.flood(project);
   const started = Date.now();
   await works();
+  // The process tells of what it refused every `TOGETHER`: until then, nothing says that the flood runs.
+  await expect
+    .poll(async () => (await counted())[0] - refusedBefore, {
+      timeout: 2 * TOGETHER,
+      interval: 200,
+    })
+    .toBeGreaterThan(FLOODED);
   const meanwhile = await timed();
   const [refusedAfter, entriesAfter] = await counted();
   const refused = refusedAfter - refusedBefore;
   const entries = entriesAfter - entriesBefore;
-  expect(refused).toBeGreaterThan(FLOODED);
   expect(entries).toBeLessThanOrEqual((Date.now() - started) / TOGETHER + 2);
   return { refused, entries, meanwhile };
 }
