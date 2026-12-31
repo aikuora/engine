@@ -5,7 +5,7 @@
 use protocol::Tool;
 use serde_json::{Map, Value, json};
 
-use crate::trees::{COMPONENT, Component, SHOW};
+use crate::trees::{Component, SHOW};
 
 const ABOUT: &str = "\
 Shows the person data on their screen instead of a text: a table, a record, or one of the app's own \
@@ -155,17 +155,15 @@ fn titled(kind: &str, about: &str, parts: &[&str]) -> Value {
     )
 }
 
-/// The option that shows `component`, with the schema of its data as the builder declared it.
+/// The option that shows `component`, whose kind is its name, with the schema of its data as the
+/// builder declared it.
 fn own(component: &Component) -> Value {
     let mut data = component.data.clone();
     data.remove("$schema");
     part(
-        COMPONENT,
+        &component.name,
         &format!("{} {OWN}", component.description),
-        &[
-            ("name", json!({"type": "string", "enum": [component.name]})),
-            ("data", Value::Object(data)),
-        ],
+        &[("data", Value::Object(data))],
     )
 }
 
@@ -207,8 +205,8 @@ mod tests {
         let option = &schema["$defs"]["ticket"];
         let about = option["description"].as_str().unwrap();
         assert!(about.starts_with("One support ticket."));
-        assert_eq!(option["properties"]["kind"]["enum"], json!(["component"]));
-        assert_eq!(option["properties"]["name"]["enum"], json!(["ticket"]));
+        assert_eq!(option["properties"]["kind"]["enum"], json!(["ticket"]));
+        assert_eq!(option["required"], json!(["kind", "data"]));
         assert_eq!(
             option["properties"]["data"],
             json!({"type": "object", "properties": {"id": {"type": "string"}},

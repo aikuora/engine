@@ -2,6 +2,8 @@ use serde_json::{Value, json};
 
 use super::*;
 
+mod one;
+
 fn ticket() -> Component {
     Component {
         name: "ticket".to_owned(),
@@ -45,7 +47,7 @@ fn a_table_a_record_and_a_component_keep_every_datum_as_written() {
         {"kind": "record", "title": "Ana", "content": [
             {"kind": "value", "label": "email", "value": "ana@shop.example"},
             {"kind": "value", "label": "phone", "value": null}]},
-        {"kind": "component", "name": "ticket", "data": {"id": "42", "status": "open"}}
+        {"kind": "ticket", "data": {"id": "42", "status": "open"}}
     ]);
     assert_eq!(
         components(content.clone()),
@@ -136,12 +138,12 @@ fn a_function_an_order_or_a_kind_not_offered_is_refused_and_a_text_stays_a_text(
             "content[0]",
         ),
         (
-            json!([{"kind": "component", "name": "ticket", "data": {"id": 1, "more": {"@call": "f"}}}]),
+            json!([{"kind": "ticket", "data": {"id": 1, "more": {"@call": "f"}}}]),
             "content[0].data.more",
         ),
         (
             json!([{"kind": "component", "name": "html", "data": {}}]),
-            "content[0].name",
+            "content[0]",
         ),
         (
             json!([{"kind": "group", "content": [{"kind": "group", "content": []}]}]),
@@ -165,9 +167,7 @@ fn a_function_an_order_or_a_kind_not_offered_is_refused_and_a_text_stays_a_text(
 
 #[test]
 fn data_a_component_does_not_declare_is_refused_naming_it() {
-    let refused = refused(
-        json!([{"kind": "component", "name": "ticket", "data": {"id": 1, "days": "a secret"}}]),
-    );
+    let refused = refused(json!([{"kind": "ticket", "data": {"id": 1, "days": "a secret"}}]));
     assert_eq!(refused.at, "content[0].data");
     assert!(
         refused.why.contains("`days` is not declared"),
@@ -188,7 +188,7 @@ fn a_screen_is_refused_one_past_each_limit() {
     };
     let deep = |levels: usize| {
         let data = (1..levels).fold(json!("a"), |held, _| json!([held]));
-        json!([{"kind": "component", "name": "ticket", "data": {"id": 1, "more": data}}])
+        json!([{"kind": "ticket", "data": {"id": 1, "more": data}}])
     };
     for (at_limit, past) in [
         (text(TEXT_MAX_CHARS), text(TEXT_MAX_CHARS + 1)),
@@ -307,7 +307,7 @@ fn each_message_follows_the_schema_a2ui_publishes() {
         {"kind": "value", "label": "late", "value": null},
         {"kind": "collection", "title": "Tickets", "columns": ["id", "late"], "rows": [[1, true]]},
         {"kind": "group", "content": [
-            {"kind": "component", "name": "ticket", "data": {"id": "42"}}]}
+            {"kind": "ticket", "data": {"id": "42"}}]}
     ]);
     let written = message(&shown(content).unwrap(), "s1", "urn:test").unwrap();
     let mut schemas = schema::Schemas::default();
