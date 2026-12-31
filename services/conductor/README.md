@@ -789,6 +789,7 @@ screen.
   | One part as the whole input | The same |
   | One part under the name of its kind or its component, alone or beside `title` | The same, with that title |
   | A list or an object as JSON text, where no text fits | What the text says, opened once |
+  | A record of the screen with something before its only table, which comes last | A group with its title: the record with the rest, and the table |
 
   A text inside a component's data is never opened. What could mean two things is refused. Nothing is
   guessed, left out or filled in.

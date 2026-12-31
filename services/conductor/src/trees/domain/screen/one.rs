@@ -12,6 +12,15 @@ use super::{COMPONENT, Component};
 
 /// `input` in the one form, for an agent that shows `components`.
 pub fn one(input: &Value, components: &[Component]) -> Value {
+    let mut form = in_place(input, components);
+    if let Some(content) = form.get_mut("content") {
+        *content = each(content.take(), beside_its_table);
+    }
+    form
+}
+
+/// `input` with each part where it goes and as it is asked for.
+fn in_place(input: &Value, components: &[Component]) -> Value {
     let (whole, opened) = open(input.clone(), false, Value::is_object);
     let Value::Object(mut fields) = whole else {
         return whole;
@@ -20,12 +29,12 @@ pub fn one(input: &Value, components: &[Component]) -> Value {
     if fields.contains_key("kind") {
         let part = Value::Object(fields);
         return match writer.kind(&part) {
-            Some(_) => screen(writer.part(part, opened), None),
+            Some(_) => holder(writer.part(part, opened), None),
             None => part,
         };
     }
     if let Some((part, opened)) = writer.under_its_name(&fields, opened) {
-        return screen(writer.part(part, opened), fields.remove("title"));
+        return holder(writer.part(part, opened), fields.remove("title"));
     }
     if let Some(content) = fields.remove("content") {
         let holds = |read: &Value| read.is_array() || writer.kind(read).is_some();
@@ -39,14 +48,43 @@ pub fn one(input: &Value, components: &[Component]) -> Value {
     Value::Object(fields)
 }
 
-/// A screen with `part` alone, and `title` if the model wrote one beside it.
-fn screen(part: Value, title: Option<Value>) -> Value {
+/// What holds `part` alone, and `title` if the model wrote one: a screen, or a group once it says
+/// so.
+fn holder(part: Value, title: Option<Value>) -> Value {
     let mut fields = Map::new();
     if let Some(title) = title {
         fields.insert("title".to_owned(), title);
     }
     fields.insert("content".to_owned(), Value::Array(vec![part]));
     Value::Object(fields)
+}
+
+/// `part`, or, when it is a record with something before its one table, which comes last, the group of
+/// both: the record with the rest, and below it the table. The title goes to the group; any other field stays in the record.
+fn beside_its_table(mut part: Value) -> Value {
+    let is = |part: &Value, kind: &str| part.get("kind").is_some_and(|it| it == kind);
+    if !is(&part, "record") {
+        return part;
+    }
+    let Some(Value::Array(held)) = part.get_mut("content") else {
+        return part;
+    };
+    let tables = held.iter().filter(|each| is(each, "collection")).count();
+    if held.len() < 2 || tables != 1 {
+        return part;
+    }
+    let Some(table) = held.pop_if(|last| is(last, "collection")) else {
+        return part;
+    };
+    let title = part
+        .as_object_mut()
+        .and_then(|record| record.remove("title"));
+    let mut group = holder(part, title);
+    if let Some(Value::Array(parts)) = group.get_mut("content") {
+        parts.push(table);
+    }
+    group["kind"] = Value::String("group".to_owned());
+    group
 }
 
 /// `value`, or what its JSON text says when that is what `wanted` wants, and whether it is now

@@ -86,6 +86,90 @@ fn a_part_alone_is_shown_wherever_it_is_written() {
     }
 }
 
+/// A thing written with its own list, as an order with its products.
+fn order(content: &[Value]) -> Value {
+    json!({"kind": "record", "title": "Order 7", "content": content})
+}
+
+fn datum() -> Value {
+    json!({"kind": "value", "label": "supplier", "value": "Ana"})
+}
+
+#[test]
+fn a_record_that_ends_in_its_table_is_a_group_of_both() {
+    let text_part = json!({"kind": "text", "text": "Urgent."});
+    for held in [vec![datum()], vec![datum(), text_part, own()]] {
+        let whole = order(&[held.as_slice(), &[table()]].concat());
+        let expected = asked(
+            &json!({"content": [{"kind": "group", "title": "Order 7", "content": [
+            {"kind": "record", "content": held}, table()]}]}),
+        )
+        .unwrap();
+        let all = forms(&whole).into_iter().flat_map(|form| ways(&form));
+        let mut read_ones = 0;
+        for way in all {
+            // A text inside another is not opened, whatever it holds.
+            let Ok(mut read) = asked(&way) else { continue };
+            if way["title"] == "Today" && way.get("kind").is_none() {
+                assert_eq!(read.title.take().as_deref(), Some("Today"));
+            }
+            assert_eq!(read, expected, "{way}");
+            read_ones += 1;
+        }
+        // Each way of the record, and those that are no text of the one whose list is.
+        assert_eq!(read_ones, 11 + 5);
+    }
+    let beside = shown(json!([datum(), order(&[datum(), table()]), table()])).unwrap();
+    assert_eq!(
+        text(&beside).lines().collect::<Vec<_>>(),
+        [
+            "Today",
+            "supplier: Ana",
+            "Order 7",
+            "supplier: Ana",
+            "Tickets (2)",
+            "1. id: 42; days: 3",
+            "2. id: {\"a\": 1}; days: ",
+            "Tickets (2)",
+            "1. id: 42; days: 3",
+            "2. id: {\"a\": 1}; days: "
+        ]
+    );
+}
+
+/// Interface attack 13: the parts count once the record is in its group, which is one more.
+#[test]
+fn a_record_with_its_table_is_refused_one_part_past_the_limit() {
+    let rows = |count: usize| {
+        let table = json!({"kind": "collection", "columns": ["a"], "rows": vec![[1]; count]});
+        json!({"content": [order(&[datum(), table])]})
+    };
+    // The group, the record, its value and the table are four; each row, two.
+    let most = (PARTS_MAX - 4) / 2;
+    assert!(asked(&rows(most)).is_ok());
+    assert!(asked(&rows(most + 1)).is_err());
+}
+
+#[test]
+fn a_table_anywhere_else_in_a_record_is_refused() {
+    let mut other = order(&[datum(), table()]);
+    other["style"] = json!("red");
+    for part in [
+        order(&[table()]),
+        order(&[table(), datum()]),
+        order(&[datum(), table(), datum()]),
+        order(&[datum(), table(), table()]),
+        order(&[table(), datum(), table()]),
+        order(&[datum(), order(&[datum(), table()])]),
+        json!({"kind": "group", "content": [order(&[datum(), table()])]}),
+        other,
+    ] {
+        for way in ways(&part) {
+            assert!(asked(&way).is_err(), "{way}");
+        }
+    }
+}
+
 #[test]
 fn a_component_is_shown_by_its_name_or_as_it_was_asked_for_before() {
     let data = own()["data"].clone();
@@ -195,8 +279,12 @@ fn what_is_refused_is_refused_however_it_is_written() {
         json!({"kind": "text", "text": "a".repeat(TEXT_MAX_CHARS + 1)}),
         json!({"kind": "group", "content": [{"kind": "group", "content": [own()]}]}),
     ] {
-        let all = forms(&part).into_iter().flat_map(|form| ways(&form));
-        for way in all {
+        let within = [
+            order(&[part.clone(), table()]),
+            order(&[datum(), part.clone()]),
+        ];
+        let parts = within.iter().chain([&part]).flat_map(forms);
+        for way in parts.flat_map(|form| ways(&form)) {
             let refused = asked(&way).expect_err("it was shown");
             assert!(!refused.why.contains("secret"), "{refused:?}");
             assert!(!refused.at.contains("secret"), "{refused:?}");
