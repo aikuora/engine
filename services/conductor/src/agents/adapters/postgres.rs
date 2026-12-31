@@ -209,6 +209,7 @@ impl SessionStore for PgAgents {
         let Some(state) = state else {
             return Ok(Posted::NoSession);
         };
+        // Looked for before the state, so a message sent again gets its first `seq` even mid-turn.
         let origin = message_origin(message);
         if let Some(seq) = message_seq(work.connection(), id, &origin).await? {
             return Ok(Posted::Kept(seq));
@@ -286,6 +287,7 @@ impl Live for PgAgents {
         held: &Held,
         (step, text): (&ModelStep, &str),
     ) -> Result<(), StoreError> {
+        // Each piece names its project, session and session step, so a replica finds whose streams get it.
         let mut left = vec![text];
         while let Some(text) = left.pop() {
             let payload = json!({

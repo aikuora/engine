@@ -261,6 +261,8 @@ async fn save(
     };
     let ports = (store, governor, sessions);
     open(ports, work, (project, held, sequence), opening).await?;
+    // The entry is the last write, since it holds the project's head: `open` already took the row of
+    // the session it tells.
     let opened = (run, &step, held.person.as_ref());
     governor.record_opened(work, project, opened).await?;
     Ok(Decided::Wait)

@@ -64,6 +64,7 @@ impl ScriptStore for PgRuns {
         project: &ProjectId,
         (run, component): (&RunId, &str),
     ) -> Result<Option<HandedScript>, StoreError> {
+        // The moment and the seed are those of the first hand-out, so the script runs again as it did.
         let begun: Option<Begun> = sqlx::query_as(
             "UPDATE script
              SET calls = 0,
@@ -287,6 +288,7 @@ impl ScriptStore for PgRuns {
         let Some((RunState::Running, _)) = self.hold(work, run).await? else {
             return Ok(false);
         };
+        // Once per project: every unfinished script that began with it reads the same row.
         sqlx::query(
             "INSERT INTO script_component (project_id, sha256, bytes)
              SELECT project_id, component_sha256, $2 FROM script

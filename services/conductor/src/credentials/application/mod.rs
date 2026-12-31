@@ -41,6 +41,8 @@ pub async fn enter(
 ) -> Result<CredentialId, EntryRefusal> {
     let project = acting.0;
     let keyed = (Purpose::Connector, connector);
+    // The connector's calls wait here for `vault`'s answer, each with a database connection, at most
+    // for `link`'s call time limit.
     let mut work = store.hold(project, keyed).await?;
     vault.store(project, keyed, sealed).await?;
     let entered = store.enter(&mut work, acting, connector).await?;

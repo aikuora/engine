@@ -113,6 +113,7 @@ async fn written(
         ),
         None => None,
     };
+    // Every entry of a script's run, and of a run it started, names the script's SHA-256.
     let script = match entry.run {
         Some(run) => script_sha256_of(&mut *connection, run).await?,
         None => None,

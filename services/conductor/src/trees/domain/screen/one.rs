@@ -26,6 +26,7 @@ fn in_place(input: &Value, components: &[Component]) -> Value {
         return whole;
     };
     let writer = Writer { components };
+    // One part as the whole input is a screen with that part.
     if fields.contains_key("kind") {
         let part = Value::Object(fields);
         return match writer.kind(&part) {
@@ -39,6 +40,7 @@ fn in_place(input: &Value, components: &[Component]) -> Value {
     if let Some(content) = fields.remove("content") {
         let holds = |read: &Value| read.is_array() || writer.kind(read).is_some();
         let (content, opened) = open(content, opened, holds);
+        // One part in place of the content is a content with that part.
         let content = match writer.kind(&content) {
             Some(_) => Value::Array(vec![writer.part(content, opened)]),
             None => writer.parts(content, opened),
@@ -88,7 +90,7 @@ fn beside_its_table(mut part: Value) -> Value {
 }
 
 /// `value`, or what its JSON text says when that is what `wanted` wants, and whether it is now
-/// inside such a text, where no other is `opened`.
+/// inside such a text, where no other is `opened`. It is asked only where no text fits.
 fn open(value: Value, opened: bool, wanted: impl Fn(&Value) -> bool) -> (Value, bool) {
     if let (false, Value::String(text)) = (opened, &value)
         && text.trim_start().starts_with(['{', '['])
@@ -164,6 +166,8 @@ impl Writer<'_> {
                 });
             }
             "text" | "value" => {}
+            // A component, by its own name as its kind or beside `component`: read without `name`. Its
+            // data may be a text to open, but no text inside that data is.
             _ => {
                 fields.remove("name");
                 fields.insert("kind".to_owned(), Value::String(kind));
