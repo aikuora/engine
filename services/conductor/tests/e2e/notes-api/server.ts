@@ -3,10 +3,12 @@
 // reaches it carried the sealed one. `POST /notes` answers with the Authorization header it
 // received, so the tests prove `egress` strikes the key from what comes back. Each note keeps when
 // it was received, and so does each list of the notes, which `GET /reads` answers, so a test times
-// when a call left `egress`.
+// when a call left `egress`. A note whose text starts with `slow` is kept at once and answered late, as
+// a system under load does.
 
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { setTimeout as pause } from "node:timers/promises";
 
 interface Note {
   id: number;
@@ -17,6 +19,9 @@ interface Note {
 const BODY_LIMIT_BYTES = 64 * 1024;
 /** The most receipt times of lists kept, the oldest dropped first. */
 const READS_KEPT = 10_000;
+/** How late a slow note is answered: well after any program told to stop has ended, and with time for
+ * `conductor` to be back before. */
+const SLOW_MS = 10_000;
 const key = process.env.NOTES_API_KEY ?? "";
 const port = Number(process.env.NOTES_API_PORT ?? "8080");
 const notes: Note[] = [];
@@ -68,6 +73,7 @@ async function create(request: IncomingMessage, response: ServerResponse): Promi
   }
   const note = { id: notes.length + 1, text, received_at: new Date().toISOString() };
   notes.push(note);
+  if (text.startsWith("slow")) await pause(SLOW_MS);
   answer(response, 201, { ...note, seen_authorization: request.headers.authorization });
 }
 

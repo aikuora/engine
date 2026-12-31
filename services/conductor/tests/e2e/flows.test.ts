@@ -87,6 +87,7 @@ import {
   stackKeys,
 } from "./search.ts";
 import type { Places, Sought } from "./search.ts";
+import { aSlowWriteIsNeverSentAgain } from "./slow.ts";
 import { client } from "./sessions.ts";
 import { ROOT, Stack } from "./stack.ts";
 import { Talk } from "./talk.ts";
@@ -988,6 +989,13 @@ describe("flows", () => {
     "the end user's many writes are one list, answered once, and each leaves once whatever the engine's stops",
     async (on) => {
       await aListSurvivesRestarts(talking(on).agents);
+    },
+  );
+
+  step(
+    "the end user's write whose answer comes after a program stopped is never sent again",
+    async (on) => {
+      await aSlowWriteIsNeverSentAgain(talking(on).agents, talking(on).talk);
     },
   );
 
