@@ -47,7 +47,8 @@ If something is wrong, nothing is shown. The model is told where the problem is 
 that a screen was refused.
 
 A small model does not always write the form it was asked for. If what it wrote can mean only one thing, trees reads it as that.
-If it could mean two, it is refused. Nothing is guessed. For example, one part alone is read as a screen with that part.
+If it could mean two, it is refused. Nothing is guessed. For example, one part alone is read as a screen with that
+part. And a record that ends with its only table is read as a group of two: the record, and the table below it.
 
 | What is measured | Its limit |
 |---|---|
