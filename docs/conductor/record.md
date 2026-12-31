@@ -71,12 +71,13 @@ first every other row it needs, and writes the entry last. Two changes at once n
 ## Rules that always hold
 
 - Nothing leaves without its entry.
-- What happened and its entry are saved together, or neither is.
+- What happened and its entry are saved together, or neither is. The exception is the runs that a revocation stops:
+  they fail first, and their entries are written right after.
 - conductor cannot change or delete an entry. Only the retention role deletes one, once it is a year old.
 - A key never reaches the record. `egress` strikes it from the answers.
 - A call has one entry when it leaves and one for how it ended, never two.
 - A person's refusals are recorded up to five an hour, so nobody can fill the record. The answer is the same after that, so it does not say that
-  the limit was reached.
+  the limit was reached. A refused sign-in is the exception: its reason becomes `limited`.
 
 The record cannot tell yet if someone changed it directly in the database. Each entry is numbered, but not sealed.
 

@@ -13,7 +13,7 @@ Something is counted when `record` writes that it happened, in the same change. 
 | `executions` | Each tool that ran, and each call to another system | When the run starts for the first time, and when the call is recorded |
 | `compute` | The milliseconds that `sandbox` spent on each attempt of a run | When the attempt ends |
 
-A run that starts again counts its tool only once. A script is not counted, but each tool that it calls is. Its compute is counted at each attempt, because it was used.
+A run that starts again counts its tool only once. A script is not counted, but each tool that it calls is. Its compute is counted at each attempt, because it was used. An attempt that is lost with its `sandbox` counts none.
 
 Tokens are counted by kind, as the provider reported them:
 

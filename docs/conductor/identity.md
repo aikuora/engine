@@ -76,7 +76,7 @@ sequenceDiagram
 | How the sign-in ends | Where the browser goes |
 |---|---|
 | The person is an admin, or redeems an invitation | To the client, with the code |
-| The person is not an admin | To the client, with the reason. It is recorded, at most 5 times an hour for each person, unless the sign-in was for an act |
+| The person is not an admin | To the client, with the reason. It is recorded, at most 5 times an hour for each person, unless the sign-in was for an act. After that, the reason is `limited` |
 | No sign-in of this browser waits for that answer | Nowhere |
 
 A provider that `egress` trusts only for its public keys can identify an app's end users, but no admin signs in through it.
@@ -134,7 +134,7 @@ API allows it.
 | Table | What a row is |
 |---|---|
 | `person` | A person of a project, by provider and subject, and the time before which their tokens no longer count |
-| `sign_in` | A sign-in of a governance client, for 10 minutes, and its one-time code. Secrets are kept only as hashes |
+| `sign_in` | A sign-in of a governance client, for 10 minutes, and its one-time code. The cookie's value and the one-time code are kept only as hashes |
 | `governance_token` | Whom a governance token names, through which client, and when it ends. Never the token |
 | `act` | An act that was asked, what it is about, who asked and whether it was performed |
 

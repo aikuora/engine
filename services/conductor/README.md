@@ -102,7 +102,8 @@ directions, such as `runs` and `governance`.
 
 **About what is kept**
 
-- What happened and its record entry are saved together, or neither is.
+- What happened and its record entry are saved together, or neither is. The exception is the runs that a revocation stops:
+  they fail first, and their entries are written right after.
 - An entry is never changed. Only the retention role, which conductor does not have, may delete one, once it is a year old.
 - Whoever reads a project's data sees only the rows of that project. The events are the exception: an operator
   reads those of all the projects it runs, and of no other.
@@ -139,7 +140,7 @@ These documents are generated from the code of each route, and a test fails if t
 ## Data
 
 conductor has a PostgreSQL database of its own. Row-level security, PostgreSQL's filter on the rows a role may see, confines
-each query of a project's data to that project. The background jobs ask only which projects have something to do. These are its
+each query of a project's data to that project. The background jobs ask only which projects have something to do, and one of them deletes the old events of all. These are its
 main tables:
 
 ```mermaid
@@ -148,11 +149,10 @@ erDiagram
   project ||--o{ person : "knows"
   version ||--o{ tool_grant : "is approved as"
   person ||--o{ session : "opens"
-  session ||--o{ run : "starts"
-  tool_grant ||--o{ run : "allows"
+  session |o--o{ run : "starts"
   run ||--o{ step : "makes"
   step ||--o| approval : "waits for"
-  step ||--o{ record_entry : "is recorded as"
+  step |o--o{ record_entry : "is recorded as"
   record_entry ||--o{ usage : "counts"
   record_entry ||--o| event : "is copied as"
 ```
@@ -284,13 +284,14 @@ sequenceDiagram
   participant S as sandbox
   P->>A: a message
   A->>A: ask the model, which chooses a tool
-  A->>G: does a Grant allow this tool?
-  A->>R: queue its run
+  A->>R: run this tool, for this person
+  R->>G: does a Grant allow it?
+  R->>R: queue its run
   S->>R: take the run
   S->>R: may this call leave?
   R->>G: it writes: open its approval
-  R-->>S: wait
   R->>A: tell the conversation what waits
+  R-->>S: wait
   P->>G: approve it
   G->>R: queue the run again
   S->>R: take it again, and ask for the same call

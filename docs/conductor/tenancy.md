@@ -74,8 +74,8 @@ A project admin adds and removes an app, and signs in again first.
 ## How a deploy credential works
 
 The operator makes one for a project. It lasts an hour and deploys only that project. It names the person it deploys for,
-or no one, as when a CI deploys. That person must come from the team issuer in a team project, or from a provider
-that the project trusts in any other.
+or no one, as when a CI deploys. That person must come from a provider that the
+project trusts. In a team project, they may also come from the team issuer.
 
 ## Rules that always hold
 

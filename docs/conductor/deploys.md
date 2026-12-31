@@ -64,7 +64,7 @@ An unknown field refuses the whole version, and the answer names it. These are t
 | An agent's components | 32 |
 | The compiled code | 64 MiB |
 
-An agent that writes scripts cannot have a tool named `together`, or as a word that Python reserves, because its scripts call
+An agent that writes scripts cannot have a tool named `run_script` or `together`, or as a word that Python reserves, because its scripts call
 each tool as a function.
 
 ## Rules that always hold

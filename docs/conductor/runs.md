@@ -44,8 +44,8 @@ stateDiagram-v2
   waiting --> queued: approved
   waiting --> rejected: the person said no
   waiting --> expired: nobody answered in time
-  waiting --> failed: its permission was taken back
-  queued --> failed: its permission was taken back
+  waiting --> failed: its permission was taken back, or its script ended
+  queued --> failed: its permission was taken back, or its script ended
   running --> succeeded
   running --> failed
   running --> diverged: it asked for something else than before
@@ -114,7 +114,7 @@ The script is told how each input ended:
 ## Rules that always hold
 
 - A step is sent once, however many times its run starts.
-- A run always uses the version of the project that was the newest when it was asked for.
+- A tool's run always uses the version of the project that was the newest when it was asked for. A script's own run has no version.
 - A run that asks for something else when it starts again is stopped, and nothing new is sent.
 - A run makes 16 calls at most.
 - What is approved is what leaves. The values are always written in one single form, so two readers cannot understand them differently.

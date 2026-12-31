@@ -46,7 +46,7 @@ The turn always says why it ended:
 | `too_many_answers` | The model was asked 16 times without ending |
 | `too_many_tool_calls` | One answer chose more than 16 tools |
 | `turn_too_long` | 15 minutes passed, without counting the waits, or the turn was left halfway three times |
-| `output_limit` | The answer was longer than the model may write. It is not kept |
+| `output_limit` | The answer was longer than the model may write. The conversation does not keep it, but the record does |
 | `key_missing`, `key_revoked` | The model provider has no live key |
 | `provider_failed` | The provider failed. The event says how |
 | `agent_gone` | The newest version no longer has that agent |
