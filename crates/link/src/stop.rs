@@ -6,6 +6,8 @@
 
 use std::future::pending;
 use std::io;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use axum::Router;
@@ -21,14 +23,16 @@ use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::watch;
 
 /// How long what is under way goes on once the program is told to stop: under the 2 seconds after
-/// which a stop on one machine kills it, with room for the program to end.
-pub const UNDER_WAY_LIMIT: Duration = Duration::from_millis(1_800);
+/// which a stop on one machine kills it, with room for a busy machine to end the program.
+pub const UNDER_WAY_LIMIT: Duration = Duration::from_millis(1_700);
 const EVENT_STREAM: &[u8] = b"text/event-stream";
 
 /// Whether the program was told to stop.
 #[derive(Clone)]
 pub struct Stop {
     told: watch::Receiver<bool>,
+    /// Whether something was served, so a request may be under way.
+    serves: Arc<AtomicBool>,
 }
 
 impl Stop {
@@ -36,7 +40,8 @@ impl Stop {
     #[must_use]
     pub fn new() -> (watch::Sender<bool>, Self) {
         let (tell, told) = watch::channel(false);
-        (tell, Self { told })
+        let serves = Arc::default();
+        (tell, Self { told, serves })
     }
 
     /// A stop that nothing tells, for a server that lives as long as the test that starts it.
@@ -64,6 +69,7 @@ impl Stop {
         L: Listener,
         L::Addr: std::fmt::Debug,
     {
+        self.serves.store(true, Ordering::Relaxed);
         let router = router.layer(map_response_with_state(self.clone(), ending));
         axum::serve(listener, router)
             .with_graceful_shutdown(self.clone().told())
@@ -72,8 +78,8 @@ impl Stop {
 }
 
 /// Runs `program` until it ends, or until `UNDER_WAY_LIMIT` after a SIGTERM, which it is told of
-/// through its `Stop`. The signal counts from the start, also while `program` still waits for what
-/// it needs to serve.
+/// through its `Stop`. One that serves nothing yet, such as while it waits for its database, ends
+/// at once.
 ///
 /// # Errors
 ///
@@ -87,10 +93,13 @@ where
     let ended = runtime.block_on(async {
         let mut asked = signal(SignalKind::terminate())?;
         let (tell, stop) = Stop::new();
+        let serves = Arc::clone(&stop.serves);
         let overdue = async {
             asked.recv().await;
             let _nobody_serves = tell.send(true);
-            tokio::time::sleep(UNDER_WAY_LIMIT).await;
+            if serves.load(Ordering::Relaxed) {
+                tokio::time::sleep(UNDER_WAY_LIMIT).await;
+            }
         };
         tokio::select! {
             ended = program(stop) => ended,

@@ -73,12 +73,12 @@ fn units(config: &Config) -> anyhow::Result<Units> {
 }
 
 fn main() -> anyhow::Result<()> {
-    let config = Config::read(&::config::environment())?;
-    link::run(|stop| serve(config, stop))
+    link::run(serve)
 }
 
 /// Serves both APIs over TLS until `stop`.
-async fn serve(config: Config, stop: Stop) -> anyhow::Result<()> {
+async fn serve(stop: Stop) -> anyhow::Result<()> {
+    let config = Config::read(&::config::environment())?;
     let identity = Identity::read(&config.tls.certificate, &config.tls.key)?;
     let units = units(&config)?;
     let ports = calls::Ports {

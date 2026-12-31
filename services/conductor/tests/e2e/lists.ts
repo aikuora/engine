@@ -42,6 +42,7 @@ export async function aListSurvivesRestarts(run: Agents): Promise<void> {
   expect(await sent(run)).toEqual([]);
   const answer = (out?: string[]) =>
     run.api.answer(approval_id, tree.version, approveNode(tree) ?? "", out);
+  const unansweredBefore = await unanswered(run);
   // What an app that shows no list sends.
   expect((await answer()).status).toBe(409);
   expect((await answer([`write-${TAKEN_OUT}`])).status).toBe(200);
@@ -50,6 +51,8 @@ export async function aListSurvivesRestarts(run: Agents): Promise<void> {
   await run.stack.stop("egress");
   await run.stack.start("egress");
   before = await moreLeft(run, before, left.length);
+  // The write `egress` was sending got its answer.
+  await expect.poll(() => unanswered(run), { timeout: 30_000 }).toBe(unansweredBefore);
   await run.stack.stop("conductor");
   await run.stack.start("conductor");
   await run.api.upAgain(talk.id);
@@ -95,6 +98,13 @@ function statesOf(ended: { output?: unknown }): string[] {
     typeof output === "object" && output !== null ? Reflect.get(output, "value") : undefined;
   if (!Array.isArray(value)) throw new Error(`the script returned ${JSON.stringify(output)}`);
   return value.map(String);
+}
+
+/** How many calls of the project left, or may have, with no answer yet: one that lost its answer stays
+ * among them. */
+async function unanswered(run: Agents): Promise<string> {
+  const held = `SELECT count(*) FROM step WHERE project_id = '${run.api.project}' AND state IN ('sent', 'uncertain')`;
+  return run.stack.sql("postgres", held);
 }
 
 /** How many writes the notes API received, once they are more than `before`, or all `most`. */

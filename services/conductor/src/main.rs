@@ -181,7 +181,8 @@ fn main() -> anyhow::Result<()> {
     if command != "serve" {
         return once(&command);
     }
-    let config = ServeConfig::read(&::config::environment())?;
-    link::run(|stop| serve(config, stop))?;
-    Ok(())
+    link::run(|stop| async move {
+        let config = ServeConfig::read(&::config::environment())?;
+        anyhow::Ok(serve(config, stop).await?)
+    })
 }

@@ -128,13 +128,17 @@ const PROGRAM: &str = "LINK_STOP_PROGRAM";
 fn program(name: &str) {
     let ended: io::Result<()> = run(|stop| async move {
         writeln!(io::stdout(), "runs")?;
-        if name == "deaf" {
-            // It never looks at its stop, and a blocking task of its own outlives it.
-            tokio::task::spawn_blocking(|| std::thread::sleep(Duration::from_secs(20)));
-            pending::<()>().await;
+        if name == "listens" {
+            stop.told().await;
+            return Ok(());
         }
-        stop.told().await;
-        Ok(())
+        // Neither looks at its stop, and a blocking task of its own outlives each.
+        tokio::task::spawn_blocking(|| std::thread::sleep(Duration::from_secs(20)));
+        if name == "deaf" {
+            let listener = TcpListener::bind("127.0.0.1:0").await?;
+            stop.serve(listener, Router::new()).await?;
+        }
+        pending().await
     });
     std::process::exit(i32::from(ended.is_err()));
 }
@@ -146,6 +150,7 @@ fn a_program_ends_by_itself_at_sigterm_and_within_its_limit() {
     }
     for (name, least, most) in [
         ("listens", Duration::ZERO, AT_ONCE),
+        ("starting", Duration::ZERO, AT_ONCE),
         ("deaf", UNDER_WAY_LIMIT, UNDER_WAY_LIMIT + AT_ONCE),
     ] {
         let mut child = std::process::Command::new(std::env::current_exe().unwrap())

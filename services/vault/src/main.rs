@@ -78,8 +78,10 @@ fn main() -> anyhow::Result<()> {
             Runtime::new()?.block_on(migrate(&url))?;
         }
         None | Some("serve") => {
-            let config = ServeConfig::read(&::config::environment())?;
-            link::run(|stop| serve(config, stop))?;
+            link::run(|stop| async move {
+                let config = ServeConfig::read(&::config::environment())?;
+                anyhow::Ok(serve(config, stop).await?)
+            })?;
         }
         Some(other) => anyhow::bail!("unknown command `{other}`: use `migrate` or `serve`"),
     }

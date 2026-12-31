@@ -19,7 +19,7 @@ flowchart LR
   unit -- "a path and a body" --> link
   link -- "HTTP with JSON, or a form; to a unit over TLS 1.3, trusting only the authority" --> base
   listener -- "finished connections only" --> server
-  signal["SIGTERM"] -- "run: no new request, and at most 1.8 s for those under way" --> server
+  signal["SIGTERM"] -- "run: no new request, and at most 1.7 s for those under way" --> server
 ```
 
 **link** owns nothing. `Link::new` takes the base URL and refuses anything but `http` or `https`.
@@ -57,7 +57,8 @@ the program and hands it its `Stop`; `Stop::serve` serves a router until then. A
 takes no new connection and closes those with no request under way. An event stream
 (`text/event-stream`) ends, and its client opens it again from the last event it read. Any other
 request under way gets its answer. The program ends as soon as none is left, and after
-`UNDER_WAY_LIMIT` (1.8 seconds) at the latest, which cuts what is still under way.
+`UNDER_WAY_LIMIT` (1.7 seconds) at the latest, which cuts what is still under way. One that serves
+nothing yet, such as while it waits for its database, ends at once.
 `Link::url` refuses any path that leads outside the base: another host or scheme, `//`, a `..`
 in any spelling that climbs out of the base's path, or a path outside it. Under a base with no
 path, such as `http://notes:8080`, every path of that host is below it, so `link` does not limit
@@ -120,7 +121,7 @@ sequenceDiagram
   R->>P: told
   P->>P: takes no new connection
   P-->>C: the end of each event stream
-  alt every request under way ends within 1.8 s
+  alt every request under way ends within 1.7 s
     P-->>C: their answers
     P-->>R: served
   else
